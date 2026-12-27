@@ -1,0 +1,448 @@
+extends SceneTree
+## Headless UI/input smoke test.
+## Run: godot --headless --path . --script res://tests/ui_test.gd
+## Exits 0 when all checks pass. User settings/progress files are backed up
+## before the run and restored afterwards so the test leaves no trace.
+
+const SETTINGS_FILE := "user://settings.cfg"
+const PROGRESS_FILE := "user://progress.cfg"
+
+var failures: Array[String] = []
+var passed := 0
+var game
+var player
+var hud
+var screen := Vector2(1280, 720)
+var backups: Dictionary = {}
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func check(condition: bool, message: String) -> void:
+	if condition:
+		passed += 1
+		print("PASS: ", message)
+	else:
+		failures.append(message)
+		push_error("FAIL: " + message)
+
+func wait_process(frames: int = 2) -> void:
+	for _i in range(frames):
+		await process_frame
+
+func wait_physics(frames: int) -> void:
+	for _i in range(frames):
+		await physics_frame
+
+func center_of(rect: Rect2) -> Vector2:
+	return rect.position + rect.size * 0.5
+
+func _backup_user_files() -> void:
+	for path in [SETTINGS_FILE, PROGRESS_FILE]:
+		if FileAccess.file_exists(path):
+			backups[path] = FileAccess.get_file_as_bytes(path)
+
+func _restore_user_files() -> void:
+	for path in [SETTINGS_FILE, PROGRESS_FILE]:
+		var absolute := ProjectSettings.globalize_path(path)
+		if backups.has(path):
+			var file := FileAccess.open(path, FileAccess.WRITE)
+			if file != null:
+				file.store_buffer(backups[path])
+				file.close()
+		elif FileAccess.file_exists(path):
+			DirAccess.remove_absolute(absolute)
+
+# ---------------------------------------------------------------------------
+# Synthetic input
+# ---------------------------------------------------------------------------
+
+func mouse_click(pos: Vector2) -> void:
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = pos
+	press.global_position = pos
+	press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	game.get_viewport().push_input(press, true)
+	await wait_process(2)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = pos
+	release.global_position = pos
+	game.get_viewport().push_input(release, true)
+	await wait_process(2)
+
+func touch_down(pos: Vector2, index: int = 0) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.index = index
+	ev.position = pos
+	ev.pressed = true
+	game.get_viewport().push_input(ev, true)
+	await wait_process(2)
+
+func touch_move(pos: Vector2, index: int = 0) -> void:
+	var ev := InputEventScreenDrag.new()
+	ev.index = index
+	ev.position = pos
+	game.get_viewport().push_input(ev, true)
+	await wait_process(2)
+
+func touch_up(pos: Vector2, index: int = 0) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.index = index
+	ev.position = pos
+	ev.pressed = false
+	game.get_viewport().push_input(ev, true)
+	await wait_process(2)
+
+func send_key(keycode: Key) -> void:
+	var down := InputEventKey.new()
+	down.keycode = keycode
+	down.physical_keycode = keycode
+	down.pressed = true
+	game.get_viewport().push_input(down, true)
+	await wait_process(2)
+	var up := InputEventKey.new()
+	up.keycode = keycode
+	up.physical_keycode = keycode
+	up.pressed = false
+	game.get_viewport().push_input(up, true)
+	await wait_process(1)
+
+func menu_button_center(key: String) -> Vector2:
+	var buttons: Dictionary = hud._menu_buttons(screen)
+	var rect: Rect2 = buttons.get(key, Rect2(-100.0, -100.0, 1.0, 1.0))
+	return center_of(rect)
+
+func pause_button_center(key: String) -> Vector2:
+	var buttons: Dictionary = hud._pause_buttons(screen)
+	var rect: Rect2 = buttons.get(key, Rect2(-100.0, -100.0, 1.0, 1.0))
+	return center_of(rect)
+
+func end_button_center(key: String) -> Vector2:
+	var buttons: Dictionary = hud._end_buttons(screen)
+	var rect: Rect2 = buttons.get(key, Rect2(-100.0, -100.0, 1.0, 1.0))
+	return center_of(rect)
+
+func action_button_center(key: String) -> Vector2:
+	var centers: Dictionary = hud._button_centers(screen)
+	return centers.get(key, Vector2(-100.0, -100.0))
+
+func _run() -> void:
+	_backup_user_files()
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	game = packed.instantiate()
+	root.add_child(game)
+	await wait_process(3)
+	player = game.player
+	hud = game.hud
+	screen = hud.get_viewport_rect().size
+	check(screen.x == 1280.0 and screen.y >= 720.0, "headless viewport keeps 1280 logical width and at least 720 height")
+
+	# --- Mouse menu navigation -------------------------------------------
+	await mouse_click(menu_button_center("howto"))
+	check(hud.menu_page == "howto", "clicking HOW TO PLAY opens the how-to page")
+	await mouse_click(menu_button_center("back"))
+	check(hud.menu_page == "main", "clicking BACK returns to the main menu page")
+	await mouse_click(menu_button_center("settings"))
+	check(hud.menu_page == "settings", "clicking SETTINGS opens the settings page")
+
+	# --- Audio sliders and persistence -----------------------------------
+	var tracks: Dictionary = hud._slider_tracks(screen)
+	var music_track: Rect2 = tracks["Music"]
+	var original_music: float = game.audio.get_bus_percent("Music")
+	var original_sfx: float = game.audio.get_bus_percent("SFX")
+	await mouse_click(Vector2(music_track.position.x + music_track.size.x * 0.25, music_track.position.y + music_track.size.y * 0.5))
+	check(absf(game.audio.get_bus_percent("Music") - 0.25) < 0.02, "clicking the MUSIC track at 25% sets its level to 25%")
+	var music_bus := AudioServer.get_bus_index("Music")
+	check(music_bus >= 0, "Music audio bus exists")
+	check(not AudioServer.is_bus_mute(music_bus), "music bus is unmuted at 25%")
+	check(absf(AudioServer.get_bus_volume_db(music_bus) - (-8.0 + linear_to_db(0.25))) < 0.05, "music bus dB follows the stored percentage")
+	var mute_y := music_track.position.y + music_track.size.y * 0.5
+	var mute_press := InputEventMouseButton.new()
+	mute_press.button_index = MOUSE_BUTTON_LEFT
+	mute_press.pressed = true
+	mute_press.position = Vector2(music_track.position.x + music_track.size.x * 0.25, mute_y)
+	mute_press.global_position = mute_press.position
+	mute_press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	game.get_viewport().push_input(mute_press, true)
+	await wait_process(2)
+	var mute_drag := InputEventMouseMotion.new()
+	mute_drag.position = Vector2(music_track.position.x - 30.0, mute_y)
+	mute_drag.global_position = mute_drag.position
+	mute_drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	game.get_viewport().push_input(mute_drag, true)
+	await wait_process(2)
+	var mute_release := InputEventMouseButton.new()
+	mute_release.button_index = MOUSE_BUTTON_LEFT
+	mute_release.pressed = false
+	mute_release.position = mute_drag.position
+	mute_release.global_position = mute_drag.position
+	game.get_viewport().push_input(mute_release, true)
+	await wait_process(2)
+	check(game.audio.get_bus_percent("Music") == 0.0 and AudioServer.is_bus_mute(music_bus), "dragging the MUSIC track to zero mutes the bus")
+	# Drag test: press inside SFX track, drag to 60%, release.
+	var sfx_track: Rect2 = tracks["SFX"]
+	var sfx_y := sfx_track.position.y + sfx_track.size.y * 0.5
+	var drag_press := InputEventMouseButton.new()
+	drag_press.button_index = MOUSE_BUTTON_LEFT
+	drag_press.pressed = true
+	drag_press.position = Vector2(sfx_track.position.x + 10.0, sfx_y)
+	drag_press.global_position = drag_press.position
+	drag_press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	game.get_viewport().push_input(drag_press, true)
+	await wait_process(2)
+	var drag_move := InputEventMouseMotion.new()
+	drag_move.position = Vector2(sfx_track.position.x + sfx_track.size.x * 0.6, sfx_y)
+	drag_move.global_position = drag_move.position
+	drag_move.button_mask = MOUSE_BUTTON_MASK_LEFT
+	game.get_viewport().push_input(drag_move, true)
+	await wait_process(2)
+	var drag_release := InputEventMouseButton.new()
+	drag_release.button_index = MOUSE_BUTTON_LEFT
+	drag_release.pressed = false
+	drag_release.position = drag_move.position
+	drag_release.global_position = drag_move.position
+	game.get_viewport().push_input(drag_release, true)
+	await wait_process(2)
+	check(absf(game.audio.get_bus_percent("SFX") - 0.6) < 0.03, "dragging the SFX slider updates level live")
+	# Debounced save reaches disk (timer wait is in real time, not frames).
+	await create_timer(0.6).timeout
+	var saved := ConfigFile.new()
+	var load_result := saved.load(SETTINGS_FILE)
+	check(load_result == OK and absf(float(saved.get_value("audio", "SFX", -1.0)) - 0.6) < 0.03, "settings are saved to user://settings.cfg")
+
+	# --- Screen shake toggle ---------------------------------------------
+	var shake_start: bool = bool(game.audio.get_setting("screen_shake_enabled", true))
+	await mouse_click(menu_button_center("shake"))
+	check(bool(game.audio.get_setting("screen_shake_enabled", true)) == (not shake_start), "screen shake toggle flips the option")
+	await mouse_click(menu_button_center("shake"))
+	check(bool(game.audio.get_setting("screen_shake_enabled", true)) == shake_start, "screen shake toggle flips back")
+	await mouse_click(menu_button_center("back"))
+	check(hud.menu_page == "main", "settings BACK returns to main page")
+
+	# Start a run from the settings page via mouse.
+	await mouse_click(menu_button_center("start"))
+	check(game.state == "playing" and player.is_active, "clicking START GAME starts a run")
+	check(hud.menu_page == "main", "starting a run resets the menu page")
+
+	var camera: Camera2D = player.get_node("Camera2D") as Camera2D
+	if not bool(game.audio.get_setting("screen_shake_enabled", true)):
+		game.audio.toggle_setting("screen_shake_enabled", true)
+	game.shake_strength = 18.0
+	await wait_process(1)
+	check(camera.offset.length() > 0.1, "screen shake moves the camera when enabled")
+	game.audio.toggle_setting("screen_shake_enabled", true)
+	game.shake_strength = 18.0
+	await wait_process(1)
+	check(camera.offset == Vector2.ZERO, "screen shake is suppressed when disabled")
+	game.audio.toggle_setting("screen_shake_enabled", true)
+
+	# --- Pause button, pause menu buttons, touch input ------------------
+	game.hud.show_mobile_controls = true
+	await touch_down(hud._pause_circle(screen), 0)
+	check(game.state == "paused" and not player.is_active, "tapping the pause icon pauses the game")
+	await touch_up(hud._pause_circle(screen), 0)
+	await touch_down(pause_button_center("resume"), 0)
+	await touch_up(pause_button_center("resume"), 0)
+	check(game.state == "playing" and player.is_active, "touching RESUME returns to play")
+	await wait_physics(12)
+	game.elapsed = 42.0
+	await touch_down(hud._pause_circle(screen), 0)
+	await touch_up(hud._pause_circle(screen), 0)
+	await touch_down(pause_button_center("retry"), 0)
+	await touch_up(pause_button_center("retry"), 0)
+	check(game.state == "playing" and game.elapsed < 1.0, "touching RESTART LEVEL restarts the run")
+	var leftover = game.spawn_enemy("trooper", 700, 560, false)
+	var leftover_x: float = leftover.position.x
+	game.elapsed = 10.0
+	await touch_down(hud._pause_circle(screen), 0)
+	await touch_up(hud._pause_circle(screen), 0)
+	await touch_down(pause_button_center("menu"), 0)
+	await touch_up(pause_button_center("menu"), 0)
+	check(game.state == "menu" and game.enemies.is_empty() and not player.is_active, "MAIN MENU from pause clears enemies and returns to title")
+	check(hud.menu_page == "main", "returning to title resets the menu page")
+
+	# Keyboard controls on title: Enter on a subpage goes back, not starts.
+	await mouse_click(menu_button_center("howto"))
+	check(hud.menu_page == "howto" and game.state == "menu", "HOW TO PLAY is open before the Back test")
+	game.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(hud.menu_page == "main" and game.state == "menu" and game.is_inside_tree(), "Back request on a title subpage returns to the main page without quitting")
+	await mouse_click(menu_button_center("howto"))
+	await send_key(KEY_ENTER)
+	check(game.state == "menu" and hud.menu_page == "main", "Enter on a subpage returns to the main page instead of starting")
+	check(not hud.menu_back(), "menu_back reports that the main page is already the root page")
+	await send_key(KEY_ENTER)
+	check(game.state == "playing", "Enter on the main page starts the game")
+
+	# Android back notification: playing -> paused -> playing.
+	game.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(game.state == "paused", "Back request while playing pauses")
+	game.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(game.state == "playing", "Back request while paused resumes")
+	await send_key(KEY_ESCAPE)
+	check(game.state == "paused", "Esc pauses while playing")
+	await send_key(KEY_ESCAPE)
+	check(game.state == "playing", "Esc resumes while paused")
+	await send_key(KEY_P)
+	check(game.state == "paused", "P pauses while playing")
+	game.elapsed = 33.0
+	await send_key(KEY_R)
+	check(game.state == "playing" and game.elapsed < 1.0, "R restarts while paused")
+	await send_key(KEY_ESCAPE)
+	await send_key(KEY_M)
+	check(game.state == "menu" and game.enemies.is_empty(), "M from pause returns to title")
+	await send_key(KEY_ENTER)
+
+	# --- Touch joystick and action buttons -------------------------------
+	await wait_process(2)
+	player.position = Vector2(180, 560)
+	player.facing = 1.0
+	player.set_touch_axis(0.0)
+	var joy := Vector2(122.0, screen.y - 115.0)
+	var joy_right := joy + Vector2(38.0, 0.0)
+	var joy_left := joy + Vector2(-38.0, 0.0)
+	await touch_down(joy_right, 1)
+	check(absf(player.touch_axis - 38.0 / 72.0) < 0.02, "joystick touch sets a rightward axis")
+	await wait_physics(35)
+	check(player.position.x > 205.0, "joystick movement walks the hero right")
+	await touch_move(joy_left, 1)
+	check(player.touch_axis < -0.2, "dragging the joystick left reverses the axis")
+	await touch_up(joy_left, 1)
+	check(player.touch_axis == 0.0, "releasing the joystick stops movement")
+	await wait_physics(6)
+	check(player.position.x < 260.0, "hero does not keep walking after joystick release")
+
+	# Light button in Armor mode.
+	player.position = Vector2(300, 560)
+	player.facing = 1.0
+	player.mode_index = 1
+	var target = game.spawn_enemy("trooper", 360, 560, false)
+	target.set_process(false)
+	await touch_down(action_button_center("light"), 2)
+	check(target.health == 37, "touch HIT button lands an armor light hit")
+	await touch_up(action_button_center("light"), 2)
+	await wait_physics(20)
+
+	# Heavy button in Armor mode.
+	player.position = Vector2(300, 560)
+	player.facing = 1.0
+	player.mode_index = 1
+	var heavy_target = game.spawn_enemy("trooper", 360, 560, false)
+	heavy_target.set_process(false)
+	await touch_down(action_button_center("heavy"), 3)
+	check(heavy_target.health == 7, "touch HEAVY button lands a 48 damage armor punch")
+	await touch_up(action_button_center("heavy"), 3)
+	await wait_physics(46)
+
+	# Special button in Mystic mode.
+	player.position = Vector2(300, 560)
+	player.facing = 1.0
+	player.mode_index = 0
+	player.energy = 100.0
+	var special_target = game.spawn_enemy("trooper", 360, 560, false)
+	special_target.set_process(false)
+	await touch_down(action_button_center("special"), 4)
+	check(special_target.health == 10 and player.energy <= 75.5, "touch SPEC button spends 25 energy and blasts for 45")
+	await touch_up(action_button_center("special"), 4)
+	await wait_physics(30)
+
+	# Switch button.
+	player.mode_index = 0
+	player.mode_cooldown = 0.0
+	await touch_down(action_button_center("switch"), 5)
+	check(player.mode_index == 1 and player.mode_cooldown > 0.0, "touch MODE button cycles to the next mode")
+	await touch_up(action_button_center("switch"), 5)
+
+	# Dash button.
+	player.position = Vector2(180, 560)
+	player.facing = 1.0
+	player.dash_cooldown = 0.0
+	await touch_down(action_button_center("dash"), 6)
+	await wait_physics(10)
+	check(player.position.x > 230.0 and player.dash_cooldown > 0.0, "touch DASH button dashes and starts cooldown")
+	await touch_up(action_button_center("dash"), 6)
+
+	# Jump button.
+	await wait_physics(30)
+	player.velocity = Vector2.ZERO
+	await touch_down(action_button_center("jump"), 7)
+	await wait_physics(8)
+	check(player.position.y < 552.0 and player.velocity.y < 0.0, "touch JUMP button lifts the hero")
+	await touch_up(action_button_center("jump"), 7)
+	await wait_physics(40)
+
+	# Shield hold: blocks damage while held and drops on release.
+	player.position = Vector2(300, 560)
+	player.health = 100
+	player.energy = 100.0
+	player.mode_index = 1
+	player.invulnerability = 0.0
+	await touch_down(action_button_center("shield"), 8)
+	check(player.shield_active, "holding touch GUARD raises the shield")
+	player.take_damage(20, 400.0)
+	check(player.health == 96, "held touch guard reduces damage to 4")
+	await wait_physics(40)
+	await touch_up(action_button_center("shield"), 8)
+	check(not player.shield_active, "releasing touch GUARD drops the shield")
+
+	# Ultimate button.
+	player.position = Vector2(300, 560)
+	player.health = 100
+	player.energy = 100.0
+	player.ultimate = 100.0
+	player.invulnerability = 0.0
+	var boss_target = game.spawn_enemy("bulwark", 400, 560, false)
+	boss_target.set_process(false)
+	await touch_down(action_button_center("ultimate"), 9)
+	check((not is_instance_valid(boss_target) or boss_target.health <= 0) and player.ultimate < 20.0, "touch ULT button fires the ultimate and consumes the meter")
+	check(player.invulnerability >= 0.7, "touch ultimate grants wind-up invulnerability")
+	await touch_up(action_button_center("ultimate"), 9)
+
+	# --- End screens and persistent progress -----------------------------
+	game.start_game()
+	await wait_process(2)
+	var old_best: int = game.best_score
+	var old_wins: int = game.victories
+	game.score = maxi(old_best + 250, 5000)
+	game.shards = 128
+	game.defeated_count = 9
+	game.complete_level()
+	check(game.state == "victory", "complete_level enters victory")
+	check(game.best_score == game.score and game.victories == old_wins + 1, "victory updates best score and win count")
+	var progress := ConfigFile.new()
+	check(progress.load(PROGRESS_FILE) == OK and int(progress.get_value("progress", "best_score", 0)) == game.score, "victory saves best score to user://progress.cfg")
+	game.best_score = 0
+	game.victories = 0
+	game._load_progress()
+	check(game.best_score == game.score and game.victories == old_wins + 1, "progress reloads from disk")
+	await mouse_click(end_button_center("retry"))
+	check(game.state == "playing" and player.health == 100, "PLAY AGAIN on victory restarts the level")
+	var frozen = game.spawn_enemy("trooper", 760, 560, false)
+	await wait_physics(4)
+	player.take_damage(1000, player.position.x + 50.0)
+	check(game.state == "defeat", "lethal damage enters defeat state")
+	var dead_x: float = frozen.position.x
+	await wait_physics(20)
+	check(frozen.position.x == dead_x, "enemies freeze on the defeat screen")
+	await mouse_click(end_button_center("menu"))
+	check(game.state == "menu" and game.enemies.is_empty() and game.hud.menu_page == "main", "MAIN MENU on defeat returns to title")
+
+	# Restore backups and clean up.
+	game.audio._save_countdown = -1.0
+	game.audio.set_bus_percent("Music", original_music)
+	game.audio.set_bus_percent("SFX", original_sfx)
+	game.audio._save_countdown = -1.0
+	game.audio.toggle_setting("screen_shake_enabled", true)
+	if not bool(game.audio.get_setting("screen_shake_enabled", true)):
+		game.audio.toggle_setting("screen_shake_enabled", true)
+	game.audio._save_countdown = -1.0
+	_restore_user_files()
+
+	print("\nRESULT: %d passed, %d failed" % [passed, failures.size()])
+	if not failures.is_empty():
+		for f in failures:
+			print("  FAILED: ", f)
+	quit(0 if failures.is_empty() else 1)

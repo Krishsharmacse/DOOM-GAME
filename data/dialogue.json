@@ -1,0 +1,8 @@
+{
+  "opening": {"text": "Valdoria stands. I will not yield.", "audio": "res://assets/audio/voice/opening.wav"},
+  "patrol": {"text": "The gates are broken. Let them come.", "audio": "res://assets/audio/voice/patrol.wav"},
+  "boss": {"text": "A stone giant. Then stone will break.", "audio": "res://assets/audio/voice/boss.wav"},
+  "special": {"text": "By arcane fire!", "audio": "res://assets/audio/voice/special.wav"},
+  "victory": {"text": "The city endures. The iron oath holds.", "audio": "res://assets/audio/voice/victory.wav"},
+  "defeat": {"text": "This is not the end.", "audio": "res://assets/audio/voice/defeat.wav"}
+}
