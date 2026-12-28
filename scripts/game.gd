@@ -30,10 +30,11 @@ var best_score := 0
 var victories := 0
 
 const WAVES := [
-	{"trigger": 620.0, "title": "STREET PATROL", "units": ["trooper", "trooper"]},
-	{"trigger": 1320.0, "title": "AIR SUPPORT", "units": ["drone", "trooper", "trooper"]},
-	{"trigger": 2180.0, "title": "HEAVY RESISTANCE", "units": ["bulwark", "elite"]},
-	{"trigger": 3320.0, "title": "THE RUIN COLOSSUS", "units": ["colossus"]}
+	{"trigger": 620.0, "title": "STREET PATROL", "units": ["trooper", "trooper", "gunner"]},
+	{"trigger": 1320.0, "title": "AIR SUPPORT", "units": ["drone", "reaver", "trooper", "trooper"]},
+	{"trigger": 2180.0, "title": "HEAVY RESISTANCE", "units": ["bulwark", "gunner", "elite", "elite"]},
+	{"trigger": 3050.0, "title": "IRON SENTINEL", "units": ["sentinel", "reaver", "drone"]},
+	{"trigger": 3760.0, "title": "THE RUIN COLOSSUS", "units": ["colossus"]}
 ]
 
 func _ready() -> void:
@@ -206,12 +207,19 @@ func _update_wave_logic() -> void:
 		for i in range(unit_list.size()):
 			var kind := str(unit_list[i])
 			var spawn_x: float = float(player.position.x) + 360.0 + float(i) * 155.0
+			var spawn_y := 560.0
+			if kind == "drone":
+				spawn_y = 430.0
+			elif kind == "reaver":
+				spawn_y = 330.0
 			if kind == "colossus":
 				spawn_x = minf(4700.0, maxf(player.position.x + 220.0, 3750.0))
 				objective = "Defeat the Ruin Colossus"
+			elif kind == "sentinel":
+				objective = "Break the Iron Sentinel"
 			else:
 				objective = "Clear the enemy patrol"
-			spawn_enemy(kind, spawn_x, 430.0 if kind == "drone" else 560.0, kind == "colossus")
+			spawn_enemy(kind, minf(spawn_x, 5040.0), spawn_y, kind == "colossus")
 		if audio != null:
 			audio.play_sfx("wave")
 			if wave_index == 0:
@@ -233,12 +241,17 @@ func spawn_enemy(kind: String, spawn_x: float, spawn_y: float, boss_mode: bool =
 
 func _on_player_attack_hit(damage: int, reach: float, knockback: float) -> void:
 	var landed := 0
+	var vertical_limit := 230.0 if player.is_flying else 145.0
 	for enemy in enemies.duplicate():
 		if not is_instance_valid(enemy):
 			continue
 		var dx: float = enemy.global_position.x - player.global_position.x
 		var dy: float = absf(enemy.global_position.y - player.global_position.y)
-		if dx * player.facing >= -16.0 and absf(dx) <= reach and dy < 145.0:
+		if enemy.kind == "reaver":
+			dy = absf((enemy.global_position.y - 52.0) - player.global_position.y)
+		elif enemy.kind == "colossus":
+			dy = absf((enemy.global_position.y - 80.0) - player.global_position.y)
+		if dx * player.facing >= -16.0 and absf(dx) <= reach and dy < vertical_limit:
 			enemy.take_damage(damage, knockback, player.facing)
 			_spawn_effect(enemy.global_position + Vector2(0, -60), Color("#ffd27a"), 0.26, 12)
 			landed += 1
@@ -258,11 +271,17 @@ func _on_player_projectile(origin: Vector2, direction: float, damage: int, speed
 	if audio != null:
 		audio.play_sfx("bolt")
 
-func _on_enemy_projectile(origin: Vector2, direction: float, damage: int) -> void:
+func _on_enemy_projectile(origin: Vector2, direction: float, damage: int, aim_offset: float = 0.0) -> void:
 	var aim_vector: Vector2 = (player.global_position + Vector2(0, -55.0)) - origin
-	var velocity: Vector2 = aim_vector.normalized() * 330.0
+	if aim_vector.length_squared() < 0.01:
+		aim_vector = Vector2(direction, 0.0)
+	var speed := 330.0
+	if aim_offset != 0.0:
+		aim_vector = aim_vector.rotated(aim_offset)
+		speed = 360.0
+	var velocity: Vector2 = aim_vector.normalized() * speed
 	var aim := signf(velocity.x) if absf(velocity.x) > 0.01 else direction
-	projectiles.append({"position": origin, "direction": aim, "velocity": velocity, "damage": damage, "kind": "enemy_bolt", "team": "enemy", "piercing": false, "ttl": 2.0, "hit_ids": []})
+	projectiles.append({"position": origin, "direction": aim, "velocity": velocity, "damage": damage, "kind": "enemy_bolt", "team": "enemy", "piercing": false, "ttl": 2.2, "hit_ids": []})
 
 func _on_player_area_attack(origin: Vector2, radius: float, damage: int) -> void:
 	_spawn_effect(origin, Color("#55ff9e"), 0.48, 28)
@@ -271,8 +290,11 @@ func _on_player_area_attack(origin: Vector2, radius: float, damage: int) -> void
 		if not is_instance_valid(enemy):
 			continue
 		var offset: Vector2 = enemy.global_position - origin
-		# Ground blasts also catch hovering drones within the column of the blast.
-		if absf(offset.x) <= radius and absf(offset.y) <= radius + 95.0:
+		if enemy.kind == "reaver":
+			offset.y = (enemy.global_position.y - 52.0) - origin.y
+		var column: float = radius + (180.0 if enemy.kind == "reaver" or enemy.kind == "drone" else 95.0)
+		# Ground blasts also catch hovering enemies within the column of the blast.
+		if absf(offset.x) <= radius and absf(offset.y) <= column:
 			var direction := signf(offset.x)
 			if direction == 0.0:
 				direction = player.facing
@@ -329,7 +351,7 @@ func _on_hud_action_pressed(action_name: String) -> void:
 		player.set_touch_action(action_name, true)
 
 func _on_hud_action_released(action_name: String) -> void:
-	if action_name == "shield":
+	if action_name == "shield" or action_name == "jump":
 		player.set_touch_action(action_name, false)
 
 func _on_hud_axis_changed(axis: float) -> void:
@@ -362,6 +384,14 @@ func _update_projectiles(delta: float) -> void:
 					continue
 				var target_point: Vector2 = enemy.global_position + (Vector2.ZERO if enemy.kind == "drone" else Vector2(0, -55.0))
 				var hit_radius := 62.0 if enemy.kind == "colossus" else (88.0 if enemy.kind == "drone" else 42.0)
+				if enemy.kind == "reaver":
+					target_point = enemy.global_position + Vector2(0, -52.0)
+					hit_radius = 54.0
+				elif enemy.kind == "colossus":
+					target_point = enemy.global_position + Vector2(0, -96.0)
+					hit_radius = 84.0
+				elif enemy.kind == "bulwark" or enemy.kind == "sentinel":
+					hit_radius = 54.0
 				if target_point.distance_to(pos) < hit_radius:
 					var hit_ids: Array = projectile["hit_ids"]
 					var enemy_id: int = enemy.get_instance_id()

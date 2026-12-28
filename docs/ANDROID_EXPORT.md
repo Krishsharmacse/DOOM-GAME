@@ -40,16 +40,16 @@ $godot = 'C:\path\to\Godot_v4.8-stable_win64_console.exe'
 
 From the editor: Project → Export → **Android Debug** → Export Project. On Linux/macOS, `tools/build_android.sh` wraps the same command; it defaults to preset `Android Debug` and output `build/RiseOfTheIronKing-debug.apk`, overridable with `GODOT_BIN`, `GODOT_ANDROID_PRESET` and `ANDROID_APK_OUT`.
 
-## Built artifact (27 Dec 2026)
+## Built artifact (rebuilt 28 Dec 2026 22:00, feature pass)
 
 - File: `build/RiseOfTheIronKing-debug.apk`
-- Size: 54,875,362 bytes
-- SHA-256: `633F8FAA8B71633F350D3180A510EF076CB59BE0610B0C6F64DEF93449C5191E`
+- Size: 54,936,802 bytes (~52.4 MiB)
+- SHA-256: `3AC00E8190F8C9C70569D27A50F1B25E63FFEEB1188BA1469FF08A7FC8C79316`
 - `aapt2 dump badging`: package `com.fanproject.riseoftheironking`, versionCode `1`, versionName `0.1.0`, minSdk 24, targetSdk 36 (compiled against API 36), label `Rise of the Iron King`, native code `arm64-v8a` `x86_64`
 - `aapt2 dump xmltree … AndroidManifest.xml`: `android:screenOrientation=0` (landscape)
-- `apksigner verify`: v2 and v3 signature schemes valid, signed with the local debug key
+- `apksigner verify --verbose`: v2 and v3 signature schemes valid, signed with the local debug key (`CN=Android Debug, O=Android, C=US`)
 
-This is a **debug-signed** APK intended for sideloading and testing, not for store distribution.
+This is a **debug-signed** APK intended for sideloading and testing, not for store distribution. The earlier 27 Dec APK (54,875,362 bytes, SHA-256 `633F8FAA8B71633F350D3180A510EF076CB59BE0610B0C6F64DEF93449C5191E`) predates the feature pass and is superseded by the build above.
 
 ## Install and launch
 
@@ -64,13 +64,17 @@ The activity is `com.fanproject.riseoftheironking/com.godot.game.GodotAppLaunche
 
 Performed with `adb install`, `monkey`, `input tap / motionevent / keyevent`, `screencap`, `dumpsys` and `logcat`. Full results and screenshot references are in [`TEST_REPORT.md`](TEST_REPORT.md) section 5 and `screenshots/emulator_*.png`:
 
-- landscape title screen fills the 20:9 display
-- How to Play, Settings and BACK navigation work by touch
-- MUSIC 40 % and SCREEN SHAKE OFF persisted across `am force-stop` and relaunch
-- START GAME, touch joystick walking into wave 1 (`STREET PATROL`), MODE switch (`ARMOR MODE`), HIT taps (combo 4, score 72)
-- touch pause / RESUME
-- Android Back: Settings → title (app stays alive); playing → paused; paused → resumed
-- no crashes or GDScript errors in `logcat`; the software GL driver logged `SceneShaderGLES3` program-link warnings (see `TEST_REPORT.md`), while all captured 2D frames rendered correctly
+- landscape title screen fills the 20:9 display and shows the updated flight hint (`SPACE JUMP / AIR FLY · F FLY`)
+- rewritten How to Play page fits without clipping; Settings and BACK navigation work by touch
+- MASTER 40 %, MUSIC 40 % and SCREEN SHAKE OFF persisted across `am force-stop` and relaunch (verified both on screen and in `files/settings.cfg` via `run-as`)
+- START GAME, touch MODE switch, touch joystick running into wave 1 (`STREET PATROL`, troopers + Gunner), HIT taps in Armor mode chaining to `ROUNDHOUSE KICK` (combo 5, score 318)
+- touch pause circle / RESUME, pause-menu MAIN MENU, new run, pause-menu → MAIN MENU
+- Android Back: How to Play → title; Settings → title (app stays alive); playing → paused; paused → resumed
+- **touch flight:** double-tap JUMP (second tap in mid-air) → `FLYING` tag, RISE button with pulsing ring, energy drained, green sigil/thruster VFX; holding RISE climbs; releasing leaves the hero hovering with `FLYING`/`RISE` still shown
+- **touch dive kick:** HEAVY while flying → `DIVE` tag, `DIVE KICK` callout, button relabelled DIVE, dive pose; landing shows the blast rings and the button returns to JUMP
+- no crashes, ANRs or GDScript errors in `logcat` for the app process; the software GL driver logged `SceneShaderGLES3` program-link warnings (see `TEST_REPORT.md`), while all captured 2D frames rendered correctly
+
+Emulator regression detail and limits (no physical device, audio unheard, no full playthrough) are listed in `TEST_REPORT.md` §5 and `KNOWN_ISSUES.md`.
 
 ## Release signing (not done)
 
@@ -79,7 +83,7 @@ Performed with `adb install`, `monkey`, `input tap / motionevent / keyevent`, `s
 3. Export the `Android Release` preset, optionally add `x86_64` back if you need emulator coverage.
 4. Install and test the signed release build on target devices before distribution.
 
-No release APK was built or tested in this repair pass.
+No release APK was built or tested in either pass.
 
 ## History
 

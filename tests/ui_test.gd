@@ -346,8 +346,37 @@ func _run() -> void:
 	special_target.set_process(false)
 	await touch_down(action_button_center("special"), 4)
 	check(special_target.health == 10 and player.energy <= 75.5, "touch SPEC button spends 25 energy and blasts for 45")
+	check(player.action_anim == "special_mystic" and player.last_move_name == "ARCANE NOVA", "touch SPEC in Mystic mode plays the Arcane Nova animation")
 	await touch_up(action_button_center("special"), 4)
 	await wait_physics(30)
+
+	# Special button in Armor mode: 65 damage, 30 energy, own animation.
+	player.position = Vector2(300, 560)
+	player.facing = 1.0
+	player.mode_index = 1
+	player.energy = 100.0
+	player.attack_cooldown = 0.0
+	var armor_special_target = game.spawn_enemy("colossus", 390, 560, false)
+	armor_special_target.set_process(false)
+	await touch_down(action_button_center("special"), 14)
+	check(player.action_anim == "special_armor" and player.last_move_name == "SEISMIC HAMMERFIST", "touch SPEC in Armor mode plays the Seismic Hammerfist animation")
+	check(armor_special_target.health == 540 - 65 and player.energy <= 70.5, "Armor special spends 30 energy and deals 65 damage")
+	await touch_up(action_button_center("special"), 14)
+	await wait_physics(45)
+
+	# Special button in Arcane mode: 50 damage, 20 energy, own animation.
+	player.position = Vector2(300, 560)
+	player.facing = 1.0
+	player.mode_index = 2
+	player.energy = 100.0
+	player.attack_cooldown = 0.0
+	var arcane_special_target = game.spawn_enemy("colossus", 390, 560, false)
+	arcane_special_target.set_process(false)
+	await touch_down(action_button_center("special"), 15)
+	check(player.action_anim == "special_arcane" and player.last_move_name == "RIFT KICK", "touch SPEC in Arcane mode plays the Rift Kick animation")
+	check(arcane_special_target.health == 540 - 50 and player.energy <= 80.5, "Arcane special spends 20 energy and deals 50 damage")
+	await touch_up(action_button_center("special"), 15)
+	await wait_physics(45)
 
 	# Switch button.
 	player.mode_index = 0
@@ -371,8 +400,44 @@ func _run() -> void:
 	await touch_down(action_button_center("jump"), 7)
 	await wait_physics(8)
 	check(player.position.y < 552.0 and player.velocity.y < 0.0, "touch JUMP button lifts the hero")
+	check(not player.is_flying, "a single short JUMP tap stays a normal jump")
+	check(hud.action_button_label("jump") == "JUMP", "touch JUMP button reads JUMP on the ground")
 	await touch_up(action_button_center("jump"), 7)
 	await wait_physics(40)
+
+	# Double-tap JUMP starts flight; holding JUMP ascends; releasing hovers.
+	player.position = Vector2(260, 560)
+	player.velocity = Vector2.ZERO
+	player.energy = 100.0
+	await touch_down(action_button_center("jump"), 10)
+	await touch_up(action_button_center("jump"), 10)
+	await wait_physics(6)
+	check(not player.is_flying and not player.is_on_floor(), "tapping JUMP once leaves the ground without flying")
+	await touch_down(action_button_center("jump"), 11)
+	check(player.is_flying, "tapping JUMP again in mid-air starts flight")
+	check(player.fly_thrust, "holding the touch JUMP button engages the ascent thrust")
+	check(hud.action_button_label("jump") == "RISE", "touch JUMP button relabels to RISE while flying")
+	await wait_physics(75)
+	check(player.is_flying and player.position.y <= 302.0, "holding touch JUMP ascends to the flight ceiling")
+	check(player.action_anim == "" and player.animation_state == "flying", "touch flight switches the hero to the flying animation")
+	check(player.energy < 95.0, "touch flight drains energy")
+	await touch_up(action_button_center("jump"), 11)
+	await wait_physics(8)
+	check(player.is_flying and player.position.y < 360.0, "releasing touch JUMP leaves the hero hovering in flight")
+	check(not player.fly_thrust, "releasing touch JUMP clears the ascent hold")
+	check(hud.action_button_label("jump") == "RISE", "RISE label persists while hovering")
+	await touch_down(action_button_center("jump"), 12)
+	check(player.is_flying, "pressing JUMP while flying keeps flight active (it only ascends)")
+	await touch_up(action_button_center("jump"), 12)
+	await touch_down(action_button_center("heavy"), 13)
+	check(player.diving and not player.is_flying, "touch HEAVY while flying starts a dive kick")
+	check(player.action_anim == "dive_kick", "touch dive kick plays its animation state")
+	check(hud.action_button_label("jump") == "DIVE", "touch JUMP button reads DIVE during the dive kick")
+	await touch_up(action_button_center("heavy"), 13)
+	await wait_physics(65)
+	check(player.is_on_floor() and not player.is_flying and not player.diving, "touch dive kick returns the hero to the ground")
+	check(player.action_anim == "" and hud.action_button_label("jump") == "JUMP", "touch JUMP button returns to JUMP after landing")
+	await wait_physics(15)
 
 	# Shield hold: blocks damage while held and drops on release.
 	player.position = Vector2(300, 560)
@@ -398,6 +463,7 @@ func _run() -> void:
 	boss_target.set_process(false)
 	await touch_down(action_button_center("ultimate"), 9)
 	check((not is_instance_valid(boss_target) or boss_target.health <= 0) and player.ultimate < 20.0, "touch ULT button fires the ultimate and consumes the meter")
+	check(player.action_anim == "ultimate_armor" and player.last_move_name == "TITAN BREAKER", "touch ULT in Armor mode plays the Titan Breaker animation")
 	check(player.invulnerability >= 0.7, "touch ultimate grants wind-up invulnerability")
 	await touch_up(action_button_center("ultimate"), 9)
 

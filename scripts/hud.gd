@@ -193,6 +193,14 @@ func _draw_button(rect: Rect2, label: String, primary: bool = false, font_size: 
 func _draw_centered(y: float, cx: float, text: String, width: float, size: int, color: Color) -> void:
 	draw_string(font, Vector2(cx - width * 0.5, y), text, HORIZONTAL_ALIGNMENT_CENTER, width, size, color)
 
+## Centered text that shrinks its font size instead of clipping when it is wider than max_width.
+func _draw_centered_fit(y: float, cx: float, text: String, max_width: float, size: int, color: Color) -> void:
+	var use_size := size
+	var natural := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, use_size).x
+	if natural > max_width and natural > 0.0:
+		use_size = maxi(8, int(floor(float(size) * max_width / natural)))
+	draw_string(font, Vector2(cx - max_width * 0.5, y), text, HORIZONTAL_ALIGNMENT_CENTER, max_width, use_size, color)
+
 func _draw_panel(rect: Rect2, fill: Color = Color(0.035, 0.065, 0.075, 0.95), border: Color = Color("#4e7d68")) -> void:
 	draw_rect(rect, fill)
 	draw_rect(rect, border, false, 2.0)
@@ -207,6 +215,10 @@ func _draw_game_hud(screen: Vector2) -> void:
 	draw_rect(Rect2(Vector2(24, 22), Vector2(370, 116)), Color(0.035, 0.055, 0.07, 0.86))
 	draw_rect(Rect2(Vector2(24, 22), Vector2(370, 116)), Color(0.37, 0.55, 0.49, 0.8), false, 2.0)
 	draw_string(font, Vector2(42, 49), "IRON REGENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color("#ecf2ed"))
+	if player.is_flying:
+		draw_string(font, Vector2(274, 48), "FLYING", HORIZONTAL_ALIGNMENT_LEFT, 108, 13, player._glow_color())
+	elif player.diving:
+		draw_string(font, Vector2(274, 48), "DIVE", HORIZONTAL_ALIGNMENT_LEFT, 108, 13, Color("#ffb36b"))
 	draw_string(font, Vector2(42, 73), "HEALTH", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#c4d3cc"))
 	_draw_bar(Vector2(110, 61), Vector2(250, 13), float(player.health) / 100.0, Color("#e05b48"))
 	draw_string(font, Vector2(42, 98), "ENERGY", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#c4d3cc"))
@@ -246,6 +258,13 @@ func _draw_game_hud(screen: Vector2) -> void:
 	draw_rect(Rect2(pause_c + Vector2(-7.0, -8.0), Vector2(5.0, 16.0)), Color("#eff4ef"))
 	draw_rect(Rect2(pause_c + Vector2(2.0, -8.0), Vector2(5.0, 16.0)), Color("#eff4ef"))
 
+	if player.move_callout_timer > 0.0 and str(player.last_move_name) != "" and game.state == "playing":
+		var call_alpha := minf(1.0, player.move_callout_timer * 2.2)
+		var call_x := screen.x * 0.5 - 160.0
+		draw_rect(Rect2(Vector2(call_x, screen.y - 152.0), Vector2(320, 34)), Color(0.05, 0.07, 0.09, 0.72 * call_alpha))
+		draw_rect(Rect2(Vector2(call_x, screen.y - 152.0), Vector2(320, 34)), Color(0.95, 0.78, 0.45, 0.55 * call_alpha), false, 1.5)
+		_draw_centered(screen.y - 129.0, screen.x * 0.5, str(player.last_move_name), 310.0, 16, Color(1.0, 0.88, 0.62, call_alpha))
+
 	if subtitle_timer > 0.0:
 		var alpha := minf(1.0, subtitle_timer * 1.5)
 		draw_rect(Rect2(Vector2(screen.x * 0.5 - 280.0, screen.y - 96.0), Vector2(560, 44)), Color(0.015, 0.02, 0.025, 0.78 * alpha))
@@ -254,7 +273,17 @@ func _draw_game_hud(screen: Vector2) -> void:
 	if show_mobile_controls:
 		_draw_mobile_controls(screen)
 	else:
-		draw_string(font, Vector2(26, screen.y - 22), "A/D MOVE   SPACE JUMP   J LIGHT   K HEAVY   L DASH   I SHIELD   U SPECIAL   Q SWITCH   O ULTIMATE   ESC PAUSE", HORIZONTAL_ALIGNMENT_LEFT, screen.x - 52.0, 12, Color(0.87, 0.91, 0.89, 0.75))
+		draw_string(font, Vector2(26, screen.y - 38), "A/D MOVE   SPACE JUMP (AGAIN IN AIR: FLY, HOLD: RISE)   F FLY ON/OFF   SHIFT RUN   L DASH   ESC PAUSE", HORIZONTAL_ALIGNMENT_LEFT, screen.x - 52.0, 11, Color(0.87, 0.91, 0.89, 0.75))
+		draw_string(font, Vector2(26, screen.y - 20), "J LIGHT COMBO   K HEAVY / AIR DIVE   I SHIELD   U SPECIAL   O ULTIMATE   Q SWITCH MODE", HORIZONTAL_ALIGNMENT_LEFT, screen.x - 52.0, 11, Color(0.87, 0.91, 0.89, 0.75))
+
+func action_button_label(key: String) -> String:
+	var labels := {"jump": "JUMP", "light": "HIT", "heavy": "HEAVY", "dash": "DASH", "shield": "GUARD", "special": "SPEC", "switch": "MODE", "ultimate": "ULT"}
+	if key == "jump":
+		if player != null and player.is_flying:
+			return "RISE"
+		if player != null and player.diving:
+			return "DIVE"
+	return str(labels.get(key, ""))
 
 func _draw_mobile_controls(screen: Vector2) -> void:
 	var joy := Vector2(122.0, screen.y - 115.0)
@@ -264,12 +293,17 @@ func _draw_mobile_controls(screen: Vector2) -> void:
 	draw_string(font, Vector2(joy.x - 40.0, joy.y + 58.0), "MOVE", HORIZONTAL_ALIGNMENT_CENTER, 80.0, 10, Color(0.82, 0.92, 0.87, 0.55))
 
 	var centers := _button_centers(screen)
-	var labels := {"jump": "JUMP", "light": "HIT", "heavy": "HEAVY", "dash": "DASH", "shield": "GUARD", "special": "SPEC", "switch": "MODE", "ultimate": "ULT"}
 	for key in centers:
 		var c: Vector2 = centers[key]
 		var r := _button_radius(str(key))
 		var pressed: bool = bool(pressed_actions.get(key, false))
 		var fill := Color(0.10, 0.19, 0.20, 0.56)
+		var label := action_button_label(str(key))
+		if key == "jump" and player.is_flying:
+			label = "RISE"
+			fill = Color(0.16, 0.32, 0.28, 0.68)
+			# Hold-to-ascend tip ring pulses while flying.
+			draw_arc(c, r + 5.0, 0.0, TAU, 30, Color(0.52, 0.95, 0.72, 0.55 + 0.25 * sin(Time.get_ticks_msec() * 0.006)), 2.5)
 		if key == "light":
 			fill = Color(0.22, 0.33, 0.30, 0.66)
 		elif key == "shield" and pressed:
@@ -291,7 +325,7 @@ func _draw_mobile_controls(screen: Vector2) -> void:
 			draw_arc(c, r + 5.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(player.ultimate / 100.0, 0.0, 1.0), 30, Color(0.48, 0.76, 1.0, 0.9), 4.0)
 		if cooldown > 0.0:
 			draw_arc(c, r - 4.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(cooldown, 0.0, 1.0), 26, Color(0.05, 0.08, 0.09, 0.72), 5.0)
-		draw_string(font, c + Vector2(-50.0, 5.0), str(labels[key]), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 11, Color("#eff6ef"))
+		draw_string(font, c + Vector2(-50.0, 5.0), label, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 11, Color("#eff6ef"))
 
 func _draw_menu(screen: Vector2) -> void:
 	var cx := screen.x * 0.5
@@ -309,28 +343,30 @@ func _draw_menu(screen: Vector2) -> void:
 		_draw_button(buttons["howto"], "HOW TO PLAY", false, 18)
 		_draw_button(buttons["settings"], "SETTINGS", false, 18)
 		_draw_centered(506.0, cx, str(game.progress_summary()), 690.0, 13, Color("#f1c875"))
-		_draw_centered(544.0, cx, "A/D MOVE  ·  SPACE JUMP  ·  J LIGHT  ·  K HEAVY  ·  L DASH  ·  I GUARD  ·  U SPECIAL  ·  Q MODE  ·  O ULTIMATE", 720.0, 11, Color("#a9bdb4"))
+		_draw_centered(544.0, cx, "A/D MOVE  ·  SPACE JUMP / AIR FLY  ·  F FLY  ·  J LIGHT  ·  K HEAVY  ·  L DASH  ·  I GUARD  ·  U SPECIAL  ·  Q MODE  ·  O ULTIMATE", 736.0, 10, Color("#a9bdb4"))
 		_draw_centered(578.0, cx, "Touch devices: left joystick + right action buttons", 690.0, 12, Color("#a9bdb4"))
 		_draw_centered(616.0, cx, "ORIGINAL GAME  ·  NOT AFFILIATED WITH MARVEL  ·  OFFLINE FAN PROTOTYPE", 700.0, 10, Color("#6f8981"))
 	elif menu_page == "howto":
 		_draw_centered(122.0, cx, "HOW TO PLAY", 640.0, 32, Color("#e9f2eb"))
 		draw_line(Vector2(cx - 300.0, 142.0), Vector2(cx + 300.0, 142.0), Color(0.45, 0.70, 0.59, 0.45), 1.0)
-		_draw_centered(178.0, cx, "MOVE  A/D or arrows  ·  JUMP  Space  ·  DASH  L  ·  GUARD  hold I  ·  PAUSE  Esc", 700.0, 14, Color("#d4dfd9"))
-		_draw_centered(204.0, cx, "ATTACKS  J light  ·  K heavy  ·  U special  ·  O ultimate  ·  Q switch mode", 700.0, 14, Color("#d4dfd9"))
-		_draw_centered(232.0, cx, "Touch: left joystick moves. Right buttons jump, attack, guard, dash and cast.", 700.0, 13, Color("#9db8ae"))
+		_draw_centered_fit(170.0, cx, "MOVE  A/D or arrows · JUMP  Space · DASH  L · GUARD  hold I · MODE  Q · PAUSE  Esc", 720.0, 12, Color("#d4dfd9"))
+		_draw_centered_fit(194.0, cx, "FLIGHT  press JUMP again in mid-air or F; hold Space / W to rise, S to sink. Land, F or empty energy ends flight.", 720.0, 12, Color("#8fe3b5"))
+		_draw_centered_fit(218.0, cx, "ATTACKS  J light combo (tap repeatedly) · K heavy / launcher / dive kick · U special · O ultimate · Q switch mode", 720.0, 13, Color("#d4dfd9"))
+		_draw_centered_fit(242.0, cx, "Touch  Joystick moves · tap JUMP twice to fly, hold JUMP to rise · HEAVY in air dives · HIT, HEAVY, SPEC, ULT, DASH, GUARD, MODE", 720.0, 11, Color("#9db8ae"))
 		var modes := [
-			{"name": "MYSTIC", "color": Color("#8be7b6"), "line1": "Ranged caster: fast bolts, a piercing energy beam and a circular arcane blast.", "line2": "Guard: arcane ward absorbs half of incoming damage while energy remains."},
-			{"name": "ARMOR", "color": Color("#f4c06c"), "line1": "Frontline bruiser: three-hit melee combo, heavy punch and ground smash.", "line2": "Guard: energy shield absorbs 80% of hits and charges the ultimate."},
-			{"name": "ARCANE", "color": Color("#7fd6ff"), "line1": "Skirmisher: quick strikes, close-range burst and a forward rune detonation.", "line2": "Mobility: short-range dash pressure and high burst damage in the pocket."}
+			{"name": "MYSTIC", "color": Color("#8be7b6"), "line1": "SPIRIT MONK: Spirit Jab · Spirit Kick · Soul Palm, Dragon Kick, Arcane Nova, Arc Beam, Celestial Cataclysm.", "line2": "Guard: arcane ward absorbs 50%. Flight: spirit thrusters; ranged Spirit Pulse while airborne."},
+			{"name": "ARMOR", "color": Color("#f4c06c"), "line1": "IRON BRUISER: 5-hit chain — Iron Jab · Gauntlet Cross · Roundhouse Kick · Axe Kick · Meteor Fist.", "line2": "Rising Titan Kick after 2 hits · Seismic Hammerfist · Titan Breaker · Guard absorbs 80%."},
+			{"name": "ARCANE", "color": Color("#7fd6ff"), "line1": "RIFT SKIRMISHER: 4-hit chain — Rift Jab · Slip Kick · Phase Kick · Arcane Breaker · Dash + HIT: Phase Strike.", "line2": "Cyclone Kick after 2 hits · Rift Kick · Rift Tempest · Guard absorbs 50% · Flight: rift thrusters."}
 		]
-		var y := 286.0
+		var y := 288.0
 		for m in modes:
-			draw_rect(Rect2(cx - 330.0, y - 28.0, 4.0, 54.0), m["color"])
-			draw_string(font, Vector2(cx - 314.0, y - 6.0), str(m["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, m["color"])
-			draw_string(font, Vector2(cx - 314.0, y + 15.0), str(m["line1"]), HORIZONTAL_ALIGNMENT_LEFT, 640.0, 13, Color("#d4dfd9"))
-			draw_string(font, Vector2(cx - 314.0, y + 34.0), str(m["line2"]), HORIZONTAL_ALIGNMENT_LEFT, 640.0, 13, Color("#a9bdb4"))
+			draw_rect(Rect2(cx - 346.0, y - 26.0, 4.0, 56.0), m["color"])
+			draw_string(font, Vector2(cx - 330.0, y - 5.0), str(m["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, m["color"])
+			draw_string(font, Vector2(cx - 330.0, y + 15.0), str(m["line1"]), HORIZONTAL_ALIGNMENT_LEFT, 700.0, 12, Color("#d4dfd9"))
+			draw_string(font, Vector2(cx - 330.0, y + 34.0), str(m["line2"]), HORIZONTAL_ALIGNMENT_LEFT, 700.0, 12, Color("#a9bdb4"))
 			y += 84.0
-		_draw_centered(548.0, cx, "Hitting and getting hit charges the ULTIMATE. At full charge, unleash it to clear the arena.", 690.0, 12, Color("#f1c875"))
+		_draw_centered_fit(524.0, cx, "ULTIMATES (100 charge)  MYSTIC: CELESTIAL CATACLYSM  ·  ARMOR: TITAN BREAKER  ·  ARCANE: RIFT TEMPEST", 720.0, 12, Color("#f1c875"))
+		_draw_centered_fit(544.0, cx, "Land hits or take damage to charge ULTIMATE. Flight and specials drain ENERGY; it regenerates on the ground.", 720.0, 11, Color("#a9bdb4"))
 		_draw_button(buttons["back"], "BACK", false, 18)
 	else:
 		_draw_centered(118.0, cx, "SETTINGS", 640.0, 32, Color("#e9f2eb"))

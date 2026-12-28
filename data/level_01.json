@@ -3,11 +3,12 @@
   "title": "The Fall of Valdoria",
   "length_px": 5200,
   "floor_y": 560,
-  "objective": "Defeat the patrols and Ruin Colossus, then reach the evacuation beacon.",
+  "objective": "Defeat the patrols, the Iron Sentinel and the Ruin Colossus, then reach the evacuation beacon.",
   "waves": [
-    {"trigger_x": 620, "title": "Street Patrol", "enemies": ["trooper", "trooper"]},
-    {"trigger_x": 1320, "title": "Air Support", "enemies": ["drone", "trooper", "trooper"]},
-    {"trigger_x": 2180, "title": "Heavy Resistance", "enemies": ["bulwark", "elite"]},
-    {"trigger_x": 3320, "title": "The Ruin Colossus", "enemies": ["colossus"]}
+    {"trigger_x": 620, "title": "Street Patrol", "enemies": ["trooper", "trooper", "gunner"]},
+    {"trigger_x": 1320, "title": "Air Support", "enemies": ["drone", "reaver", "trooper", "trooper"]},
+    {"trigger_x": 2180, "title": "Heavy Resistance", "enemies": ["bulwark", "gunner", "elite", "elite"]},
+    {"trigger_x": 3050, "title": "Iron Sentinel", "enemies": ["sentinel", "reaver", "drone"]},
+    {"trigger_x": 3760, "title": "The Ruin Colossus", "enemies": ["colossus"]}
   ]
 }

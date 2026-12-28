@@ -3,7 +3,7 @@
 Only Level 1 is included in the current source build. The following is the planned expansion, not a claim that these stages already exist.
 
 ## Level 1 — The Fall of Valdoria (included prototype)
-Charcoal streets, ember light, collapsed walls, fire vents and smoke. Encounter waves introduce the Iron Trooper, Hover Sentinel, Bulwark and Obsidian Guard before the Ruin Colossus.
+Charcoal streets, ember light, collapsed walls, fire vents and smoke. Five encounter waves introduce the Iron Trooper, Gunner, Hover Drone, Reaver, Bulwark, Obsidian Guard and Iron Sentinel before the Ruin Colossus (whose phase 2 triggers below 45 % health). The Iron Regent can fly (dive kick from the air) and fights with per-mode light chains, linked heavies, dash strikes, specials and ultimates.
 
 ## Level 2 — The Iron Foundry (planned)
 Steel-grey manufacturing halls, molten orange furnaces, conveyor platforms, crushers, timed laser gates and steam vents. Planned boss: Forge Sentinel, with a laser sweep, missile volley, jet charge and molten-floor hazards.
