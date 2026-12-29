@@ -73,6 +73,24 @@ func _ready() -> void:
 			await _setup_telegraphs()
 		"boss_phase2":
 			await _setup_boss_phase2()
+		"foundry_gameplay":
+			await _setup_foundry_gameplay()
+		"foundry_subtitle":
+			await _setup_foundry_subtitle()
+		"foundry_roster":
+			await _setup_foundry_roster()
+		"forge_sentinel":
+			await _setup_forge_sentinel()
+		"supply_cache":
+			await _setup_supply_cache()
+		"crimson_phase1":
+			await _setup_crimson(1)
+		"crimson_phase2":
+			await _setup_crimson(2)
+		"crimson_phase3", "crimson_phase3_alt":
+			await _setup_crimson(3)
+		"victory_round2":
+			_setup_victory_round2()
 
 func _at(f: int, fn: Callable) -> void:
 	events[f] = fn
@@ -80,8 +98,8 @@ func _at(f: int, fn: Callable) -> void:
 func _press(f: int, action: String) -> void:
 	events[f] = func(): game.player.request_action(action)
 
-func _begin_play(player_x: float, facing: float = 1.0) -> Node:
-	game.start_game()
+func _begin_play(player_x: float, facing: float = 1.0, level_index: int = 0) -> Node:
+	game.start_game(level_index)
 	await get_tree().process_frame
 	var p = game.player
 	p.position = Vector2(player_x, 560)
@@ -260,6 +278,152 @@ func _setup_boss_phase2() -> void:
 	boss.telegraph_timer = 0.3
 	boss.facing = -1.0
 	_frozen("reaver", 900, 320)
+
+# ---------------------------------------------------------------------------
+# Round 2 — The Iron Foundry captures
+# ---------------------------------------------------------------------------
+
+func _frozen_at(kind: String, x: float, y: float, face: float = -1.0, boss: bool = false) -> Node:
+	var enemy = _frozen(kind, x, y, boss)
+	enemy.facing = face
+	enemy.elapsed = 1.15
+	enemy.queue_redraw()
+	return enemy
+
+func _place_cache(x: float, hp: int, energy: float) -> void:
+	game.pickups.append({
+		"position": Vector2(x, 522.0),
+		"hp": hp,
+		"energy": energy,
+		"ttl": 18.0,
+		"life": 18.0,
+		"age": 0.0
+	})
+
+func _set_vent(index: int, vent_state: String, timer: float) -> void:
+	if index >= 0 and index < game.hazards.size():
+		game.hazards[index]["state"] = vent_state
+		game.hazards[index]["timer"] = timer
+		game.hazards[index]["hit"] = false
+
+func _frozen_boss(kind: String, x: float, phase: int, health_value: int, telegraph: String, timer: float) -> Node:
+	var boss = _frozen(kind, x, 560, true)
+	boss.phase = phase
+	boss.phase2 = phase >= 2
+	boss.health = health_value
+	boss.facing = -1.0
+	boss.elapsed = 1.2
+	boss.state = "windup"
+	boss.telegraph_kind = telegraph
+	boss.telegraph_timer = timer
+	boss.transition_lock = 0.0
+	if kind == "forge_sentinel":
+		boss.speed = 74.0 + float(phase - 1) * 12.0
+		boss.attack_cooldown = 1.7 - float(phase - 1) * 0.2
+		if telegraph == "laser":
+			boss.attack_index = 2
+			boss.beam_length = 450.0 + float(phase - 1) * 55.0
+			boss.beam_damage = boss.attack_damage - 2
+		elif telegraph == "volley":
+			boss.attack_index = 1
+	elif kind == "crimson_sovereign":
+		boss.speed = 92.0 + float(phase - 1) * 18.0
+		boss.attack_cooldown = 1.55 - float(phase - 1) * 0.25
+		if telegraph == "fan":
+			boss.attack_index = 0
+			boss.fan_count = 7 if phase >= 2 else 5
+		elif telegraph == "beam":
+			boss.attack_index = 1
+			boss.beam_length = 500.0 + 45.0 * float(phase - 1)
+			boss.beam_damage = boss.attack_damage + 6
+		elif telegraph == "rush":
+			boss.attack_index = 2
+			boss.charge_speed = 760.0 + 55.0 * float(phase - 1)
+			boss.charge_duration = 0.44
+	boss.queue_redraw()
+	return boss
+
+func _setup_foundry_gameplay() -> void:
+	await _begin_play(470, 1.0, 1)
+	_frozen_at("slag_trooper", 640, 560)
+	_frozen_at("forge_gunner", 730, 560)
+	_frozen_at("crimson_guard", 960, 560)
+	_frozen_at("magma_reaver", 1060, 335)
+	_place_cache(800, 28, 40.0)
+	_set_vent(0, "erupt", 0.54)
+
+func _setup_foundry_subtitle() -> void:
+	await _begin_play(470, 1.0, 1)
+	game.hud.show_subtitle("The Iron Foundry. Valdoria's shields were born here. Now I silence its furnaces.", 6.4)
+	_frozen_at("slag_trooper", 700, 560)
+	_frozen_at("forge_gunner", 800, 560)
+	_set_vent(0, "warn", 0.6)
+
+func _setup_foundry_roster() -> void:
+	await _begin_play(80, 1.0, 1)
+	_frozen_at("slag_trooper", 170, 560)
+	_frozen_at("forge_gunner", 240, 560)
+	_frozen_at("crimson_guard", 305, 560)
+	_frozen_at("magma_reaver", 380, 330)
+	_frozen_at("forge_sentinel", 545, 560, -1.0, true)
+	_frozen_at("crimson_sovereign", 775, 560, -1.0, true)
+
+func _setup_forge_sentinel() -> void:
+	await _begin_play(300, 1.0, 1)
+	_frozen_boss("forge_sentinel", 1020, 2, 404, "laser", 0.56)
+	_place_cache(430, 28, 40.0)
+	_set_vent(0, "warn", 0.7)
+	game.hud.show_toast("PHASE 2: OVERPRESSURE — SUPPLY DROP")
+
+func _setup_supply_cache() -> void:
+	var p = await _begin_play(470, 1.0, 1)
+	p.health = 64
+	p.energy = 42.0
+	_frozen_at("slag_trooper", 700, 560)
+	_frozen_at("forge_gunner", 800, 560)
+	_frozen_at("magma_reaver", 1050, 335)
+	_place_cache(566, 30, 45.0)
+	_frozen_at("crimson_guard", 900, 560)
+	_set_vent(0, "warn", 0.8)
+
+func _setup_crimson(phase: int) -> void:
+	await _begin_play(300, 1.0, 1)
+	var boss_health := 860
+	var telegraph := "fan"
+	var timer := 0.4
+	if phase == 2:
+		boss_health = 520
+		telegraph = "fan"
+		timer = 0.34
+		_frozen_at("crimson_guard", 750, 560)
+		_frozen_at("crimson_guard", 1190, 560)
+	elif phase == 3:
+		boss_health = 250
+		telegraph = "rush"
+		timer = 0.3
+		_frozen_at("crimson_guard", 720, 560)
+		_frozen_at("crimson_guard", 840, 560)
+		_frozen_at("crimson_guard", 1200, 560)
+	_frozen_boss("crimson_sovereign", 1030, phase, boss_health, telegraph, timer)
+	if phase == 2:
+		_place_cache(430, 30, 45.0)
+		game.hud.show_toast("PHASE 2: SOVEREIGN'S COMMAND — SUPPLY DROP")
+	elif phase == 3:
+		_place_cache(430, 35, 55.0)
+		game.hud.show_toast("PHASE 3: FINAL DECREE — SUPPLY DROP")
+
+func _setup_victory_round2() -> void:
+	game.start_game(1)
+	game.score = 21450
+	game.shards = 214
+	game.highest_combo = 11
+	game.defeated_count = 17
+	game.elapsed = 262.0
+	game.phase_supplies_dropped = 4
+	game.phase_supplies_collected = 4
+	game.supply_hp_restored = 125
+	game.supply_energy_restored = 185.0
+	game.complete_level()
 
 func _process(_delta: float) -> void:
 	frame += 1

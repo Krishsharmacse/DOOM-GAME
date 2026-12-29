@@ -45,6 +45,9 @@ func _run() -> void:
 	await process_frame
 	var player = game.player
 	check(game.state == "menu", "boots into main menu")
+	check(game.level_count() == 2, "two rounds are configured")
+	var opening_summary: String = game.progress_summary()
+	check(game.has_next_level() and opening_summary.contains("ROUND 1") and opening_summary.contains("ROUND 2"), "Round 1 has a next round and progress summary covers both rounds")
 
 	# --- Movement basics -------------------------------------------------
 	await _fresh_game()
@@ -619,8 +622,367 @@ func _run() -> void:
 	await process_frame
 	check(game.state == "defeat", "lethal damage enters the defeat state")
 
+	await _run_stage2_tests()
+
 	print("\nRESULT: %d passed, %d failed" % [passed, failures.size()])
 	if not failures.is_empty():
 		for f in failures:
 			print("  FAILED: ", f)
 	quit(0 if failures.is_empty() else 1)
+
+func _summoned_count(summon_kind: String) -> int:
+	var total := 0
+	for enemy in game.enemies:
+		if is_instance_valid(enemy) and enemy.kind == summon_kind and enemy.summoned:
+			total += 1
+	return total
+
+func _wait_until_pickups_empty(max_frames: int = 80) -> void:
+	for _i in range(max_frames):
+		if game.pickups.is_empty():
+			return
+		await wait_physics(1)
+
+func _run_stage2_tests() -> void:
+	var player = game.player
+
+	# --- Round 2 selection, foundry theme and hazards ----------------------
+	game.start_game(1)
+	await process_frame
+	await physics_frame
+	var config: Dictionary = game.current_level()
+	var background = game.get_node("Background")
+	check(game.current_level_index == 1 and str(config["id"]) == "level_02" and str(config["title"]) == "THE IRON FOUNDRY", "start_game(1) selects Round 2: The Iron Foundry")
+	check(game.objective == "Push into the Iron Foundry" and not game.has_next_level(), "Round 2 begins with its foundry objective and is the current final round")
+	check(int(background.theme_index) == 1 and game.hazards.size() == 4, "Round 2 loads the foundry background and four steam vents")
+
+	var data_file := FileAccess.open("res://data/level_02.json", FileAccess.READ)
+	var level_data = JSON.parse_string(data_file.get_as_text()) if data_file != null else null
+	if data_file != null:
+		data_file.close()
+	check(level_data is Dictionary and level_data["waves"].size() == 5 and level_data["waves"][4]["title"] == "The Crimson Sovereign" and level_data["phase_supplements"].has("crimson_sovereign"), "data/level_02.json documents the five Round 2 waves, bosses and supplements")
+
+	var vent: Dictionary = game.hazards[0]
+	vent["state"] = "idle"
+	vent["timer"] = -0.01
+	await wait_physics(2)
+	check(str(vent["state"]) == "warn", "idle steam vent advances to its warning telegraph")
+	vent["timer"] = -0.01
+	await wait_physics(2)
+	check(str(vent["state"]) == "erupt", "warning steam vent advances to eruption")
+	player.position = Vector2(float(vent["x"]), 560)
+	player.velocity = Vector2.ZERO
+	player.health = 100
+	player.energy = 100.0
+	player.shield_active = false
+	player.invulnerability = 0.0
+	vent["hit"] = false
+	vent["state"] = "erupt"
+	vent["timer"] = 0.4
+	await wait_physics(2)
+	check(player.health == 88, "erupting steam vent damages a grounded hero for 12")
+	await wait_physics(2)
+	check(player.health == 88, "a single steam eruption damages the hero only once")
+	vent["timer"] = -0.01
+	await wait_physics(2)
+	check(str(vent["state"]) == "idle", "steam vent returns to idle after erupting")
+
+	# --- Foundry enemy variants -------------------------------------------
+	game.start_game(1)
+	await process_frame
+	var slag = game.spawn_enemy("slag_trooper", 420, 560, false)
+	var forge_gunner = game.spawn_enemy("forge_gunner", 470, 560, false)
+	var magma_reaver = game.spawn_enemy("magma_reaver", 560, 330, false)
+	var crimson_guard = game.spawn_enemy("crimson_guard", 650, 560, false)
+	for variant in [slag, forge_gunner, magma_reaver, crimson_guard]:
+		variant.set_process(false)
+	check(slag.health == 68 and forge_gunner.health == 100 and magma_reaver.health == 140 and crimson_guard.health == 105, "foundry variants use their own health pools")
+	check(magma_reaver.is_air_unit() and not slag.is_air_unit() and crimson_guard.is_crimson_unit(), "magma reaver is airborne and crimson guard is a crimson unit")
+	check(slag._reward_value() == 13 and forge_gunner._reward_value() == 17 and magma_reaver._reward_value() == 24 and crimson_guard._reward_value() == 16, "foundry variants grant distinct shard rewards")
+	for variant in [slag, forge_gunner, magma_reaver, crimson_guard]:
+		variant.take_damage(9999, 0, 1)
+	await wait_physics(2)
+
+	# --- Forge Sentinel state machine -------------------------------------
+	game.start_game(1)
+	await process_frame
+	player.position = Vector2(180, 560)
+	var forge_boss = game.spawn_enemy("forge_sentinel", 1100, 560, true)
+	forge_boss.set_process(false)
+	check(forge_boss.health == 640 and forge_boss.boss_mode and forge_boss.boss_display_name() == "FORGE SENTINEL", "Forge Sentinel spawns as a 640-health boss")
+	check(forge_boss.phase_thresholds().size() == 2 and is_equal_approx(float(forge_boss.phase_thresholds()[0]), 0.66) and is_equal_approx(float(forge_boss.phase_thresholds()[1]), 0.30), "Forge Sentinel changes phase at 66% and 30% health")
+
+	forge_boss.facing = -1.0
+	forge_boss.global_position.x = 1100.0
+	forge_boss.attack_index = 0
+	forge_boss.state = "approach"
+	forge_boss.transition_lock = 0.0
+	forge_boss._forge_start_attack()
+	check(forge_boss.state == "windup" and forge_boss.telegraph_kind == "jet_charge", "Forge Sentinel opens with a telegraphed jet charge")
+	forge_boss._forge_release()
+	check(forge_boss.state == "charging" and forge_boss.charge_dir == -1.0, "Forge Sentinel jet charge launches toward the hero")
+	var forge_charge_start: float = forge_boss.position.x
+	forge_boss._process(0.05)
+	check(forge_boss.position.x < forge_charge_start - 20.0, "Forge Sentinel jet charge covers ground quickly")
+
+	game.projectiles.clear()
+	forge_boss.global_position.x = 1100.0
+	forge_boss.facing = -1.0
+	forge_boss.attack_index = 1
+	forge_boss.state = "approach"
+	forge_boss._forge_start_attack()
+	check(forge_boss.state == "windup" and forge_boss.telegraph_kind == "volley", "Forge Sentinel second attack telegraphed a missile volley")
+	forge_boss._forge_release()
+	check(_enemy_projectile_count() == 5, "Forge Sentinel phase 1 volley fires 5 missiles")
+
+	game.projectiles.clear()
+	forge_boss.phase = 3
+	forge_boss.attack_index = 1
+	forge_boss.state = "approach"
+	forge_boss._forge_start_attack()
+	forge_boss._forge_release()
+	check(_enemy_projectile_count() == 7, "Forge Sentinel phase 3 volley widens to 7 missiles")
+
+	game.projectiles.clear()
+	forge_boss.phase = 1
+	forge_boss.global_position.x = 1000.0
+	forge_boss.facing = -1.0
+	forge_boss.attack_index = 2
+	forge_boss.state = "approach"
+	player.position = Vector2(700, 560)
+	player.health = 100
+	player.energy = 100.0
+	player.shield_active = false
+	player.invulnerability = 0.0
+	forge_boss._forge_start_attack()
+	check(forge_boss.telegraph_kind == "laser" and forge_boss.beam_length >= 450.0, "Forge Sentinel third attack telegraphs a ground laser")
+	forge_boss._forge_release()
+	check(forge_boss.state == "laser" and forge_boss.laser_timer > 0.0, "Forge Sentinel ground laser enters its active window")
+	await wait_physics(1)
+	check(player.health == 100 - forge_boss.beam_damage and forge_boss.beam_damage == 22, "Forge Sentinel ground laser burns a grounded hero for 22")
+
+	# --- Forge Sentinel phases, supplies and healing ----------------------
+	game.start_game(1)
+	await process_frame
+	player.position = Vector2(500, 560)
+	player.velocity = Vector2.ZERO
+	player.health = 40
+	player.energy = 20.0
+	player.invulnerability = 0.0
+	forge_boss = game.spawn_enemy("forge_sentinel", 1100, 560, true)
+	forge_boss.set_process(false)
+	forge_boss.health = 420
+	forge_boss.set_process(true)
+	await wait_physics(3)
+	check(forge_boss.phase == 2 and is_equal_approx(forge_boss.speed, 86.0) and is_equal_approx(forge_boss.attack_cooldown, 1.5), "Forge Sentinel enters Overpressure at 66% with faster speed and cooldown")
+	check(game.pickups.size() == 1 and game.phase_supplies_dropped == 1, "surviving Forge Sentinel phase 2 drops a supply cache")
+	var forge_supply: Dictionary = game.pickups[0]
+	check(int(forge_supply["hp"]) == 28 and is_equal_approx(float(forge_supply["energy"]), 40.0), "Forge Sentinel phase 2 cache holds +28 HP and +40 energy")
+	check(game.hud.toast_text.begins_with("PHASE 2: OVERPRESSURE") and game.hud.toast_text.contains("SUPPLY DROP"), "Forge Sentinel phase 2 toast announces the supply drop")
+	check(forge_boss.hud_title().begins_with("FORGE SENTINEL") and forge_boss.hud_title().contains("PHASE 2/3"), "Forge Sentinel HUD title reports phase 2 of 3")
+
+	forge_boss.transition_lock = 0.0
+	forge_boss.health = 190
+	await wait_physics(3)
+	check(forge_boss.phase == 3 and is_equal_approx(forge_boss.speed, 98.0) and is_equal_approx(forge_boss.attack_cooldown, 1.3), "Forge Sentinel enters Meltdown at 30% with its final speed and cooldown")
+	check(game.pickups.size() == 2 and game.phase_supplies_dropped == 2, "surviving Forge Sentinel phase 3 drops a second supply cache")
+	var forge_supply_2: Dictionary = game.pickups[1]
+	check(int(forge_supply_2["hp"]) == 32 and is_equal_approx(float(forge_supply_2["energy"]), 45.0), "Forge Sentinel phase 3 cache holds +32 HP and +45 energy")
+	check(game.hud.toast_text.begins_with("PHASE 3: MELTDOWN") and forge_boss.boss_bar_color() == Color("#ffdf6b"), "Forge Sentinel phase 3 toast and bar color update")
+	check(forge_boss.hud_title().contains("PHASE 3/3") and forge_boss.hud_title().ends_with("MELTDOWN"), "Forge Sentinel HUD title reports final phase Meltdown")
+
+	await _wait_until_pickups_empty(60)
+	check(game.pickups.is_empty() and game.phase_supplies_collected == 2, "both Forge Sentinel supply caches are drawn in and collected")
+	check(player.health == 100 and game.supply_hp_restored == 60, "Forge Sentinel supplies restore 60 HP across both phase caches")
+	check(player.energy >= 99.0 and game.supply_energy_restored > 70.0, "Forge Sentinel supplies restore energy up to the cap")
+	check(player.heal(30) == 0 and player.health == 100, "heal reports zero when already at full health")
+	player.health = 90
+	check(player.heal(25) == 10 and player.health == 100, "heal clamps at 100 HP and reports the amount restored")
+	player.energy = 90.0
+	check(absf(player.restore_energy(25.0) - 10.0) < 0.01 and absf(player.energy - 100.0) < 0.01, "restore_energy clamps at 100 energy and reports the amount restored")
+
+	# --- Colossus phase 2 also drops a supply cache -----------------------
+	game.start_game(0)
+	await process_frame
+	player.position = Vector2(500, 560)
+	player.velocity = Vector2.ZERO
+	player.health = 60
+	player.energy = 30.0
+	player.invulnerability = 0.0
+	var round1_boss = game.spawn_enemy("colossus", 1000, 560, true)
+	round1_boss.set_process(false)
+	round1_boss.health = 240
+	round1_boss.set_process(true)
+	await wait_physics(3)
+	check(round1_boss.phase2 and game.pickups.size() == 1 and game.phase_supplies_dropped == 1, "Ruin Colossus phase 2 drops a phase-survival supply cache")
+	var colossus_supply: Dictionary = game.pickups[0]
+	check(int(colossus_supply["hp"]) == 25 and is_equal_approx(float(colossus_supply["energy"]), 35.0), "Colossus phase 2 cache holds +25 HP and +35 energy")
+	await _wait_until_pickups_empty(60)
+	check(player.health == 85 and game.supply_hp_restored == 25 and player.energy >= 65.0, "collecting the Colossus cache restores HP and energy")
+
+	# --- Crimson Sovereign attack kit -------------------------------------
+	game.start_game(1)
+	await process_frame
+	player.position = Vector2(500, 560)
+	player.velocity = Vector2.ZERO
+	var crimson = game.spawn_enemy("crimson_sovereign", 1000, 560, true)
+	crimson.set_process(false)
+	check(crimson.health == 860 and crimson.boss_mode and crimson.boss_display_name() == "THE CRIMSON SOVEREIGN", "The Crimson Sovereign spawns as an 860-health final boss")
+	check(crimson.phase_thresholds().size() == 2 and is_equal_approx(float(crimson.phase_thresholds()[0]), 0.70) and is_equal_approx(float(crimson.phase_thresholds()[1]), 0.36), "Crimson Sovereign changes phase at 70% and 36% health")
+	check(crimson.is_crimson_unit() and crimson._reward_value() == 160 and crimson.boss_bar_color() == Color("#ff3654"), "Crimson Sovereign has crimson identity, reward and phase 1 bar color")
+
+	game.projectiles.clear()
+	crimson.facing = -1.0
+	crimson.global_position.x = 1000.0
+	crimson.phase = 1
+	crimson.attack_index = 0
+	crimson.state = "approach"
+	crimson.transition_lock = 0.0
+	crimson._crimson_start_attack()
+	check(crimson.state == "windup" and crimson.telegraph_kind == "fan" and crimson.fan_count == 5, "Crimson Sovereign opens with a telegraphed 5-bolt fan")
+	crimson._crimson_release()
+	check(_enemy_projectile_count() == 5, "Crimson Sovereign phase 1 fan fires 5 bolts")
+
+	game.projectiles.clear()
+	crimson.phase = 2
+	crimson.attack_index = 0
+	crimson.state = "approach"
+	crimson._crimson_start_attack()
+	crimson._crimson_release()
+	check(_enemy_projectile_count() == 7, "Crimson Sovereign phase 2 fan fires 7 bolts")
+
+	game.projectiles.clear()
+	crimson.phase = 1
+	crimson.global_position.x = 1000.0
+	crimson.facing = -1.0
+	crimson.attack_index = 1
+	crimson.state = "approach"
+	player.position = Vector2(500, 560)
+	player.health = 100
+	player.energy = 100.0
+	player.shield_active = false
+	player.invulnerability = 0.0
+	crimson._crimson_start_attack()
+	check(crimson.telegraph_kind == "beam" and crimson.beam_length >= 500.0, "Crimson Sovereign second attack telegraphs a cog beam")
+	crimson._crimson_release()
+	check(crimson.state == "laser" and crimson.laser_timer > 0.0, "Crimson Sovereign cog beam enters its active window")
+	await wait_physics(1)
+	check(player.health == 72 and crimson.beam_damage == 28, "Crimson Sovereign cog beam burns a grounded hero for 28")
+
+	crimson.global_position.x = 1000.0
+	crimson.facing = -1.0
+	crimson.attack_index = 2
+	crimson.state = "approach"
+	player.health = 100
+	player.invulnerability = 1.0
+	crimson._crimson_start_attack()
+	check(crimson.telegraph_kind == "rush" and crimson.charge_speed >= 760.0, "Crimson Sovereign third attack telegraphs a jet rush")
+	crimson._crimson_release()
+	check(crimson.state == "charging" and crimson.charge_dir == -1.0, "Crimson Sovereign jet rush launches toward the hero")
+	var crimson_rush_start: float = crimson.position.x
+	crimson._process(0.05)
+	check(crimson.position.x < crimson_rush_start - 30.0, "Crimson Sovereign jet rush closes distance rapidly")
+
+	# --- Crimson Sovereign phases, guards and supplies --------------------
+	game.start_game(1)
+	await process_frame
+	player.position = Vector2(500, 560)
+	player.velocity = Vector2.ZERO
+	player.health = 35
+	player.energy = 15.0
+	player.invulnerability = 0.0
+	var sovereign = game.spawn_enemy("crimson_sovereign", 1000, 560, true)
+	sovereign.set_process(false)
+	sovereign.health = 600
+	sovereign.set_process(true)
+	await wait_physics(3)
+	check(sovereign.phase == 2 and is_equal_approx(sovereign.speed, 110.0) and is_equal_approx(sovereign.attack_cooldown, 1.3), "Crimson Sovereign enters Sovereign's Command at 70% with faster speed and cooldown")
+	check(game.pickups.size() == 1 and game.phase_supplies_dropped == 1, "surviving Crimson Sovereign phase 2 drops a supply cache")
+	var sov_supply_1: Dictionary = game.pickups[0]
+	check(int(sov_supply_1["hp"]) == 30 and is_equal_approx(float(sov_supply_1["energy"]), 45.0), "Crimson Sovereign phase 2 cache holds +30 HP and +45 energy")
+	check(_summoned_count("crimson_guard") == 2, "Crimson Sovereign summons two crimson guards on entering phase 2")
+	check(game.hud.toast_text.begins_with("PHASE 2: SOVEREIGN'S COMMAND") and game.hud.toast_text.contains("SUPPLY DROP"), "Crimson Sovereign phase 2 toast announces the supply drop")
+	check(sovereign.hud_title().begins_with("THE CRIMSON SOVEREIGN") and sovereign.hud_title().contains("PHASE 2/3") and sovereign.boss_bar_color() == Color("#ff5b36"), "Crimson Sovereign HUD title and bar report phase 2")
+
+	sovereign.transition_lock = 0.0
+	sovereign.health = 300
+	await wait_physics(3)
+	check(sovereign.phase == 3 and is_equal_approx(sovereign.speed, 128.0) and is_equal_approx(sovereign.attack_cooldown, 1.05), "Crimson Sovereign enters Final Decree at 36% with final speed and cooldown")
+	check(game.pickups.size() == 2 and game.phase_supplies_dropped == 2, "surviving Crimson Sovereign phase 3 drops a second supply cache")
+	var sov_supply_2: Dictionary = game.pickups[1]
+	check(int(sov_supply_2["hp"]) == 35 and is_equal_approx(float(sov_supply_2["energy"]), 55.0), "Crimson Sovereign phase 3 cache holds +35 HP and +55 energy")
+	check(_summoned_count("crimson_guard") == 3, "Crimson Sovereign summons a third crimson guard on entering phase 3")
+	check(game.hud.toast_text.begins_with("PHASE 3: FINAL DECREE") and sovereign.hud_title().contains("PHASE 3/3") and sovereign.boss_bar_color() == Color("#ffcf5c"), "Crimson Sovereign phase 3 toast, HUD title and bar update")
+
+	var bystander = game.spawn_enemy("trooper", 1300, 560, false)
+	bystander.set_process(false)
+	game._on_enemy_projectile(Vector2(800, 500), -1.0, 10)
+	check(_enemy_projectile_count() >= 1, "Crimson Sovereign encounter has enemy bolts in flight before defeat")
+	sovereign.take_damage(99999, 0, 1)
+	await wait_physics(2)
+	check(game.boss_defeated and game.objective == "The Foundry is silent — reach the Rune Vault" and game.hud.toast_text == "THE CRIMSON SOVEREIGN FALLS", "defeating The Crimson Sovereign sets the Rune Vault objective")
+	check(game.enemies.size() == 1 and game.enemies[0] == bystander and _summoned_count("crimson_guard") == 0, "boss defeat dismisses summoned crimson guards but keeps other enemies")
+	check(_enemy_projectile_count() == 0, "boss defeat fizzles remaining enemy bolts")
+	check(game.state == "playing", "Stage 2 stays active after the final boss until the Rune Vault is reached")
+
+	await _wait_until_pickups_empty(80)
+	check(game.pickups.is_empty() and game.phase_supplies_collected == 2, "both Crimson Sovereign supply caches are collected after the fight")
+	check(player.health == 100 and game.supply_hp_restored == 65, "Crimson Sovereign supplies restore 65 HP across both phase caches")
+	check(player.energy >= 99.0 and game.supply_energy_restored > 80.0, "Crimson Sovereign supplies restore energy up to the cap")
+
+	# --- Round 2 wave progression, Rune Vault victory and progress --------
+	game.start_game(1)
+	await process_frame
+	await physics_frame
+	var stage2_triggers := [570.0, 1190.0, 1860.0, 2490.0, 3690.0]
+	var stage2_counts := [3, 4, 4, 1, 1]
+	var stage2_titles := ["SLAG PATROL", "MOLTEN SKIES", "FOUNDRY GUARD", "THE FORGE SENTINEL", "THE CRIMSON SOVEREIGN"]
+	var stage2_kinds := [["trooper", "slag_trooper", "forge_gunner"], ["drone", "reaver", "magma_reaver", "slag_trooper"], ["bulwark", "forge_gunner", "elite", "slag_trooper"], ["forge_sentinel"], ["crimson_sovereign"]]
+	for i in range(stage2_triggers.size()):
+		player.position = Vector2(stage2_triggers[i], 560)
+		player.velocity = Vector2.ZERO
+		player.health = 100
+		player.invulnerability = 1.0
+		await wait_physics(4)
+		check(game.enemies.size() == stage2_counts[i] and game.wave_title == stage2_titles[i], "Stage 2 wave %d spawns: %s" % [i + 1, stage2_titles[i]])
+		var spawned_kinds: Array = []
+		var boss_spawn_x := -1.0
+		for enemy in game.enemies:
+			spawned_kinds.append(enemy.kind)
+			if enemy.boss_mode:
+				boss_spawn_x = enemy.position.x
+		check(spawned_kinds == stage2_kinds[i], "Stage 2 wave %d roster matches %s" % [i + 1, str(stage2_kinds[i])])
+		if i == 3:
+			check(int(game.current_level()["waves"][3]["spawn_x"]) == 3100 and boss_spawn_x > 3050.0 and boss_spawn_x <= 3100.0 and game.objective == "Break the Forge Sentinel", "Forge Sentinel wave spawns at its foundry arena and sets the boss objective")
+		elif i == 4:
+			check(boss_spawn_x == 4100.0 and game.objective == "Defeat the Crimson Sovereign", "Crimson Sovereign wave spawns at the Rune Vault approach and sets the final objective")
+		for enemy in game.enemies.duplicate():
+			enemy.take_damage(99999, 0, 1)
+		await wait_physics(4)
+		if i == 3:
+			check(not game.boss_defeated and game.objective.begins_with("Forge Sentinel destroyed") and game.hud.toast_text == "FORGE SENTINEL DESTROYED", "defeating the Forge Sentinel advances the objective without ending Round 2")
+	check(game.boss_defeated and game.objective == "The Foundry is silent — reach the Rune Vault" and game.state == "playing", "defeating both Round 2 bosses sets the Rune Vault objective while play continues")
+	game.score = maxi(game.best_scores[1] + 275, 9000)
+	var expected_r2_score: int = game.score
+	var preserved_r1_best: int = game.best_scores[0]
+	var preserved_r1_clear: bool = game.cleared[0]
+	player.position.x = 5050.0
+	await wait_physics(4)
+	check(game.state == "victory" and game.cleared[1] and game.best_scores[1] == expected_r2_score, "reaching the Rune Vault wins Round 2 and records its best score")
+	check(game.best_scores[0] == preserved_r1_best and game.cleared[0] == preserved_r1_clear, "winning Round 2 leaves Round 1 records untouched")
+	var progress := ConfigFile.new()
+	var progress_ok := progress.load("user://progress.cfg") == OK
+	check(progress_ok and int(progress.get_value("progress", "level_2_best", -1)) == expected_r2_score and bool(progress.get_value("progress", "level_2_cleared", false)) and int(progress.get_value("progress", "best_score", -1)) == game.best_score, "Round 2 best score, clear flag and global best persist to progress.cfg")
+	game.best_scores[0] = 0
+	game.best_scores[1] = 0
+	game.cleared[0] = false
+	game.cleared[1] = false
+	game.best_score = 0
+	game._load_progress()
+	check(game.best_scores[1] == expected_r2_score and game.cleared[1] and game.best_scores[0] == preserved_r1_best, "Round 2 progress reloads from disk")
+
+	game.start_game(1)
+	await process_frame
+	player.take_damage(1000, player.position.x + 50.0)
+	await process_frame
+	check(game.state == "defeat" and game.objective == "The Foundry claims another", "lethal damage in Round 2 enters the Foundry defeat state")

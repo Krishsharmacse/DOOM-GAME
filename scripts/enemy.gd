@@ -5,6 +5,29 @@ signal attack_player(damage: int, source_x: float, attack_radius: float)
 signal projectile_requested(origin: Vector2, direction: float, damage: int, aim_offset: float)
 signal defeated(enemy: Node2D, reward: int, was_boss: bool)
 signal health_changed(current: int, maximum: int)
+signal phase_changed(phase: int, boss_kind: String)
+signal summon_requested(kind: String, relative_offset: float)
+
+const BOSS_PHASE_THRESHOLDS := {
+	"colossus": [0.45],
+	"forge_sentinel": [0.66, 0.30],
+	"crimson_sovereign": [0.70, 0.36]
+}
+const BOSS_DISPLAY_NAMES := {
+	"colossus": "RUIN COLOSSUS",
+	"forge_sentinel": "FORGE SENTINEL",
+	"crimson_sovereign": "THE CRIMSON SOVEREIGN"
+}
+const BOSS_PHASE_NAMES := {
+	"colossus": ["STONE TYRANT", "UNBOUND FURY"],
+	"forge_sentinel": ["COLD FURNACE", "OVERPRESSURE", "MELTDOWN"],
+	"crimson_sovereign": ["CRIMSON COURT", "SOVEREIGN'S COMMAND", "FINAL DECREE"]
+}
+const CRIMSON_CYCLES := {
+	1: ["fan", "beam", "rush"],
+	2: ["fan", "beam", "rush", "fan"],
+	3: ["fan", "rush", "beam", "fan", "rush"]
+}
 
 var kind := "trooper"
 var target: Node2D
@@ -32,13 +55,38 @@ var charge_dir := 1.0
 var charge_timer := 0.0
 var charge_hit := false
 var stagger_timer := 0.0
+var phase := 1
 var phase2 := false
+var transition_lock := 0.0
+var attack_index := 0
+var laser_timer := 0.0
+var beam_length := 440.0
+var beam_damage := 24
+var charge_speed := 540.0
+var charge_duration := 0.7
+var fan_count := 5
+var summoned := false
 
 func configure(enemy_kind: String, hero: Node2D, is_boss: bool = false) -> void:
 	kind = enemy_kind
 	target = hero
 	boss_mode = is_boss
 	stagger_timer = 0.0
+	phase = 1
+	phase2 = false
+	transition_lock = 0.0
+	attack_index = 0
+	laser_timer = 0.0
+	burst_left = 0
+	burst_timer = 0.0
+	burst_shot = 0
+	charge_hit = false
+	telegraph_kind = "strike"
+	telegraph_timer = 0.0
+	state = "approach"
+	hurt_timer = 0.0
+	elapsed = 0.0
+	summoned = false
 	match kind:
 		"trooper":
 			health = 55
@@ -88,16 +136,135 @@ func configure(enemy_kind: String, hero: Node2D, is_boss: bool = false) -> void:
 			attack_damage = 28
 			attack_range = 220.0
 			attack_cooldown = 1.9
-	if boss_mode:
-		health = 540
-		speed = 65.0
-		attack_damage = 28
-		attack_range = 220.0
+		"slag_trooper":
+			health = 68
+			speed = 102.0
+			attack_damage = 12
+			attack_range = 82.0
+			attack_cooldown = 1.1
+		"forge_gunner":
+			health = 100
+			speed = 78.0
+			attack_damage = 12
+			attack_range = 560.0
+			attack_cooldown = 2.0
+		"magma_reaver":
+			health = 140
+			speed = 158.0
+			attack_damage = 14
+			attack_range = 560.0
+			attack_cooldown = 1.7
+		"crimson_guard":
+			health = 105
+			speed = 114.0
+			attack_damage = 13
+			attack_range = 94.0
+			attack_cooldown = 1.3
+		"forge_sentinel":
+			health = 640
+			speed = 74.0
+			attack_damage = 24
+			attack_range = 150.0
+			attack_cooldown = 1.7
+		"crimson_sovereign":
+			health = 860
+			speed = 92.0
+			attack_damage = 22
+			attack_range = 190.0
+			attack_cooldown = 1.55
 	max_health = health
+	attack_timer = 0.65
 	hover_origin_y = 430.0
-	hover_y = 330.0 if kind == "reaver" else 430.0
+	hover_y = 330.0 if is_air_unit() and kind != "drone" else 430.0
 	health_changed.emit(health, max_health)
 	queue_redraw()
+
+func is_air_unit() -> bool:
+	return kind == "drone" or kind == "reaver" or kind == "magma_reaver"
+
+func is_crimson_unit() -> bool:
+	return kind == "crimson_guard" or kind == "crimson_sovereign"
+
+func melee_center_offset() -> float:
+	match kind:
+		"reaver", "magma_reaver":
+			return 52.0
+		"colossus":
+			return 80.0
+		"forge_sentinel":
+			return 100.0
+		"crimson_sovereign":
+			return 92.0
+		"drone":
+			return 0.0
+	return 58.0
+
+func projectile_target() -> Vector2:
+	match kind:
+		"drone":
+			return global_position
+		"reaver", "magma_reaver":
+			return global_position + Vector2(0.0, -52.0)
+		"colossus":
+			return global_position + Vector2(0.0, -96.0)
+		"forge_sentinel":
+			return global_position + Vector2(0.0, -118.0)
+		"crimson_sovereign":
+			return global_position + Vector2(0.0, -102.0)
+	return global_position + Vector2(0.0, -55.0)
+
+func projectile_radius() -> float:
+	match kind:
+		"drone":
+			return 88.0
+		"colossus":
+			return 84.0
+		"reaver", "magma_reaver":
+			return 54.0
+		"bulwark", "sentinel":
+			return 54.0
+		"forge_sentinel":
+			return 98.0
+		"crimson_sovereign":
+			return 74.0
+	return 42.0
+
+func phase_thresholds() -> Array:
+	return BOSS_PHASE_THRESHOLDS.get(kind, [])
+
+func boss_display_name() -> String:
+	return str(BOSS_DISPLAY_NAMES.get(kind, "BOSS"))
+
+func boss_phase_name() -> String:
+	var names: Array = BOSS_PHASE_NAMES.get(kind, [])
+	var idx := clampi(phase - 1, 0, maxi(0, names.size() - 1))
+	if names.is_empty():
+		return ""
+	return str(names[idx])
+
+func boss_bar_color() -> Color:
+	match kind:
+		"colossus":
+			return Color("#ff4d6d") if phase2 else Color("#a76cff")
+		"forge_sentinel":
+			if phase >= 3:
+				return Color("#ffdf6b")
+			if phase == 2:
+				return Color("#ffad42")
+			return Color("#ff7a2f")
+		"crimson_sovereign":
+			if phase >= 3:
+				return Color("#ffcf5c")
+			if phase == 2:
+				return Color("#ff5b36")
+			return Color("#ff3654")
+	return Color("#a76cff")
+
+func hud_title() -> String:
+	var total := phase_thresholds().size() + 1
+	if total <= 1:
+		return boss_display_name()
+	return "%s  ·  PHASE %d/%d  ·  %s" % [boss_display_name(), phase, total, boss_phase_name()]
 
 func _process(delta: float) -> void:
 	if defeated_flag or not is_instance_valid(target):
@@ -105,32 +272,240 @@ func _process(delta: float) -> void:
 	elapsed += delta
 	attack_timer = maxf(0.0, attack_timer - delta)
 	hurt_timer = maxf(0.0, hurt_timer - delta)
-	if boss_mode and not phase2 and health <= int(float(max_health) * 0.45):
-		_enter_phase2()
+	transition_lock = maxf(0.0, transition_lock - delta)
+	if boss_mode:
+		_check_boss_phase()
 	var dx := target.global_position.x - global_position.x
-	if absf(dx) > 1.0:
+	# Facing is locked while dashing or firing a beam so the attack keeps its aim.
+	if state != "charging" and state != "laser" and absf(dx) > 1.0:
 		facing = signf(dx)
 	match kind:
 		"drone":
 			_process_drone(delta, dx)
-		"reaver":
+		"reaver", "magma_reaver":
 			_process_reaver(delta, dx)
-		"gunner":
+		"gunner", "forge_gunner":
 			_process_gunner(delta, dx)
 		"sentinel":
 			_process_sentinel(delta, dx)
+		"forge_sentinel":
+			_process_forge_sentinel(delta, dx)
+		"crimson_sovereign":
+			_process_crimson_sovereign(delta, dx)
 		_:
 			_process_ground_enemy(delta, dx)
 	queue_redraw()
 
+func _check_boss_phase() -> void:
+	if transition_lock > 0.0:
+		return
+	var thresholds: Array = phase_thresholds()
+	if phase - 1 >= thresholds.size():
+		return
+	if health <= int(float(max_health) * float(thresholds[phase - 1])):
+		if kind == "colossus":
+			_enter_phase2()
+		elif kind == "forge_sentinel" or kind == "crimson_sovereign":
+			_enter_next_phase()
+
 func _enter_phase2() -> void:
+	# Legacy Ruin Colossus transition (45 % health): extra shots, faster movement.
+	phase = 2
 	phase2 = true
+	transition_lock = 0.8
 	speed = 84.0
 	attack_cooldown = 1.45
 	state = "recover"
 	telegraph_kind = "slam"
 	for off in [-0.45, 0.0, 0.45]:
 		projectile_requested.emit(global_position + Vector2(0.0, -150.0), facing, 14, float(off))
+	phase_changed.emit(phase, kind)
+
+func _enter_recover(duration: float) -> void:
+	state = "recover"
+	stagger_timer = duration
+	telegraph_kind = ""
+	telegraph_timer = 0.0
+
+func _enter_next_phase() -> void:
+	phase += 1
+	phase2 = phase >= 2
+	transition_lock = 0.9
+	state = "recover"
+	stagger_timer = 0.85
+	attack_timer = maxf(attack_timer, 0.9)
+	telegraph_kind = ""
+	telegraph_timer = 0.0
+	charge_hit = false
+	if kind == "forge_sentinel":
+		speed = 74.0 + float(phase - 1) * 12.0
+		attack_cooldown = 1.7 - float(phase - 1) * 0.2
+		global_position.x = clampf(global_position.x - facing * 50.0, 100.0, 4860.0)
+	elif kind == "crimson_sovereign":
+		speed = 92.0 + float(phase - 1) * 18.0
+		attack_cooldown = 1.55 - float(phase - 1) * 0.25
+		if phase == 2:
+			summon_requested.emit("crimson_guard", -150.0)
+			summon_requested.emit("crimson_guard", 170.0)
+		elif phase == 3:
+			summon_requested.emit("crimson_guard", 160.0)
+	phase_changed.emit(phase, kind)
+
+func _process_forge_sentinel(delta: float, dx: float) -> void:
+	var dist := absf(dx)
+	global_position.y = 560.0
+	match state:
+		"windup":
+			telegraph_timer -= delta
+			if telegraph_timer <= 0.0:
+				_forge_release()
+		"charging":
+			charge_timer -= delta
+			global_position.x += charge_dir * charge_speed * delta
+			global_position.x = clampf(global_position.x, 80.0, 4900.0)
+			if not charge_hit and absf(target.global_position.x - global_position.x) < 82.0 and absf(target.global_position.y - 560.0) < 160.0:
+				charge_hit = true
+				attack_player.emit(attack_damage + 4, global_position.x, 94.0)
+				_enter_recover(0.95)
+			elif charge_timer <= 0.0:
+				_enter_recover(0.95)
+		"laser":
+			laser_timer -= delta
+			if laser_timer <= 0.0:
+				_enter_recover(0.7)
+		"recover":
+			stagger_timer = maxf(0.0, stagger_timer - delta)
+			if stagger_timer <= 0.0 and transition_lock <= 0.0:
+				state = "approach"
+		_:
+			if dist > 350.0:
+				global_position.x += signf(dx) * speed * delta
+			elif dist < 190.0:
+				global_position.x -= signf(dx) * speed * 0.8 * delta
+			if attack_timer <= 0.0 and transition_lock <= 0.0:
+				_forge_start_attack()
+	global_position.x = clampf(global_position.x, 80.0, 4900.0)
+
+func _forge_start_attack() -> void:
+	state = "windup"
+	attack_timer = attack_cooldown
+	match attack_index % 3:
+		0:
+			telegraph_kind = "jet_charge"
+			telegraph_timer = 0.62
+			charge_speed = 560.0
+		1:
+			telegraph_kind = "volley"
+			telegraph_timer = 0.55
+		_:
+			telegraph_kind = "laser"
+			telegraph_timer = 0.72
+			beam_length = 450.0 + float(phase - 1) * 55.0
+			beam_damage = attack_damage - 2
+	attack_index += 1
+
+func _forge_release() -> void:
+	match telegraph_kind:
+		"jet_charge":
+			state = "charging"
+			charge_timer = 0.7
+			charge_speed = 560.0
+			charge_dir = signf(target.global_position.x - global_position.x)
+			if charge_dir == 0.0:
+				charge_dir = facing
+			facing = charge_dir
+			charge_hit = false
+		"volley":
+			var shots := 5 if phase < 3 else 7
+			for i in range(shots):
+				var off := lerpf(-0.44, 0.44, float(i) / float(maxi(1, shots - 1)))
+				projectile_requested.emit(global_position + Vector2(facing * 46.0, -146.0), facing, attack_damage - 8, off)
+			_enter_recover(0.55)
+		"laser":
+			state = "laser"
+			laser_timer = 0.62
+			var half := beam_length * 0.5
+			var source_x := global_position.x + facing * (54.0 + half)
+			attack_player.emit(beam_damage, source_x, half + 14.0)
+
+func _process_crimson_sovereign(delta: float, dx: float) -> void:
+	var dist := absf(dx)
+	global_position.y = 560.0
+	match state:
+		"windup":
+			telegraph_timer -= delta
+			if telegraph_timer <= 0.0:
+				_crimson_release()
+		"charging":
+			charge_timer -= delta
+			global_position.x += charge_dir * charge_speed * delta
+			global_position.x = clampf(global_position.x, 80.0, 4820.0)
+			if not charge_hit and absf(target.global_position.x - global_position.x) < 70.0 and absf(target.global_position.y - 560.0) < 160.0:
+				charge_hit = true
+				attack_player.emit(attack_damage + 8, global_position.x, 86.0)
+				_enter_recover(0.9)
+			elif charge_timer <= 0.0:
+				_enter_recover(0.9)
+		"laser":
+			laser_timer -= delta
+			if laser_timer <= 0.0:
+				_enter_recover(0.65)
+		"recover":
+			stagger_timer = maxf(0.0, stagger_timer - delta)
+			if stagger_timer <= 0.0 and transition_lock <= 0.0:
+				state = "approach"
+		_:
+			if dist > 430.0:
+				global_position.x += signf(dx) * speed * delta
+			elif dist < 240.0:
+				global_position.x -= signf(dx) * speed * 0.9 * delta
+			if attack_timer <= 0.0 and transition_lock <= 0.0:
+				_crimson_start_attack()
+	global_position.x = clampf(global_position.x, 80.0, 4820.0)
+
+func _crimson_start_attack() -> void:
+	var cycle: Array = CRIMSON_CYCLES.get(clampi(phase, 1, 3), CRIMSON_CYCLES[1])
+	var pattern := str(cycle[attack_index % cycle.size()])
+	attack_index += 1
+	state = "windup"
+	attack_timer = attack_cooldown
+	match pattern:
+		"fan":
+			telegraph_kind = "fan"
+			telegraph_timer = 0.50 - 0.05 * float(phase - 1)
+			fan_count = 7 if phase >= 2 else 5
+		"beam":
+			telegraph_kind = "beam"
+			telegraph_timer = 0.72 - 0.06 * float(phase - 1)
+			beam_length = 500.0 + 45.0 * float(phase - 1)
+			beam_damage = attack_damage + 6
+		_:
+			telegraph_kind = "rush"
+			telegraph_timer = 0.42 - 0.03 * float(phase - 1)
+			charge_speed = 760.0 + 55.0 * float(phase - 1)
+			charge_duration = 0.44
+
+func _crimson_release() -> void:
+	match telegraph_kind:
+		"fan":
+			for i in range(fan_count):
+				var off := lerpf(-0.44, 0.44, float(i) / float(maxi(1, fan_count - 1)))
+				projectile_requested.emit(global_position + Vector2(facing * 54.0, -124.0), facing, attack_damage - 6, off)
+			_enter_recover(0.45)
+		"beam":
+			state = "laser"
+			laser_timer = 0.58
+			var half := beam_length * 0.5
+			var source_x := global_position.x + facing * (58.0 + half)
+			attack_player.emit(beam_damage, source_x, half + 14.0)
+		_:
+			state = "charging"
+			charge_timer = charge_duration
+			charge_dir = signf(target.global_position.x - global_position.x)
+			if charge_dir == 0.0:
+				charge_dir = facing
+			facing = charge_dir
+			charge_hit = false
 
 func _process_drone(delta: float, dx: float) -> void:
 	global_position.y = hover_origin_y + sin(elapsed * 2.2) * 17.0
@@ -296,14 +671,15 @@ func take_damage(amount: int, knockback: float, direction: float) -> void:
 	var applied := amount
 	if kind == "bulwark" and state != "recover":
 		applied = maxi(1, int(round(float(amount) * 0.75)))
-	if kind == "elite" and facing == -signf(direction) and state != "windup":
-		applied = maxi(1, int(round(float(applied) * 0.35)))
+	if kind == "elite" or kind == "crimson_guard":
+		if facing == -signf(direction) and state != "windup":
+			applied = maxi(1, int(round(float(applied) * 0.35)))
 	if kind == "sentinel" and state != "recover":
 		if facing == -signf(direction):
 			applied = maxi(1, int(round(float(applied) * 0.35)))
 		elif facing == signf(direction):
 			applied = maxi(1, int(round(float(applied) * 1.25)))
-	if boss_mode and phase2:
+	if kind == "colossus" and boss_mode and phase2:
 		applied = maxi(1, int(round(float(applied) * 0.9)))
 	health = maxi(0, health - applied)
 	hurt_timer = 0.15
@@ -311,6 +687,10 @@ func take_damage(amount: int, knockback: float, direction: float) -> void:
 		if state == "windup" or state == "charging":
 			state = "recover"
 			stagger_timer = maxf(stagger_timer, 0.7)
+		if health <= 0:
+			state = "dead"
+	elif kind == "forge_sentinel" or kind == "crimson_sovereign":
+		# The foundry bosses keep their attack state when struck; only death ends it.
 		if health <= 0:
 			state = "dead"
 	else:
@@ -328,16 +708,27 @@ func take_damage(amount: int, knockback: float, direction: float) -> void:
 
 func _reward_value() -> int:
 	if boss_mode:
+		match kind:
+			"forge_sentinel":
+				return 110
+			"crimson_sovereign":
+				return 160
 		return 80
 	match kind:
 		"bulwark":
 			return 18
-		"elite":
+		"elite", "crimson_guard":
 			return 16
 		"sentinel":
 			return 32
 		"reaver":
 			return 22
+		"magma_reaver":
+			return 24
+		"forge_gunner":
+			return 17
+		"slag_trooper":
+			return 13
 		"gunner":
 			return 15
 		"drone":
@@ -351,38 +742,69 @@ func _draw() -> void:
 		accent = Color("#63d4ff")
 	elif kind == "gunner":
 		accent = Color("#ff9d4d")
+	elif kind == "forge_gunner":
+		accent = Color("#ff8a3a")
+	elif kind == "slag_trooper":
+		accent = Color("#ff7b33")
 	elif kind == "elite":
 		accent = Color("#d4a75c")
+	elif kind == "crimson_guard":
+		accent = Color("#ff405c")
 	elif kind == "sentinel":
 		accent = Color("#ff5470")
 	elif kind == "reaver":
 		accent = Color("#c06bff")
+	elif kind == "magma_reaver":
+		accent = Color("#ff5638")
+	elif kind == "forge_sentinel":
+		accent = boss_bar_color()
+	elif kind == "crimson_sovereign":
+		accent = boss_bar_color()
+	elif kind == "colossus":
+		accent = Color("#ff4d6d") if phase2 else Color("#8d5be8")
 	elif boss_mode:
 		accent = Color("#8d5be8")
-	if phase2:
-		accent = Color("#ff4d6d")
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2(facing, 1.0))
 	match kind:
 		"drone":
 			_draw_drone(flash, accent)
-		"reaver":
+		"reaver", "magma_reaver":
 			_draw_reaver(flash, accent)
-		"gunner":
+		"gunner", "forge_gunner":
 			_draw_gunner(flash, accent)
 		"sentinel":
 			_draw_sentinel(flash, accent)
+		"forge_sentinel":
+			_draw_forge_sentinel(flash, accent)
+		"crimson_sovereign":
+			_draw_crimson_sovereign(flash, accent)
 		"colossus":
 			_draw_colossus(flash, accent)
 		"bulwark":
 			_draw_brute(flash, accent)
-		"elite":
+		"elite", "crimson_guard":
 			_draw_elite(flash, accent)
 		_:
 			_draw_trooper(flash, accent)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	_draw_telegraph_and_bar(accent)
 
+func _draw_world_bar(accent: Color, bar_w: float, bar_y: float) -> void:
+	draw_rect(Rect2(Vector2(-bar_w / 2.0, bar_y), Vector2(bar_w, 6)), Color("#172027"))
+	draw_rect(Rect2(Vector2(-bar_w / 2.0, bar_y), Vector2(bar_w * float(health) / float(max_health), 6)), accent)
+	for threshold in phase_thresholds():
+		var tx := -bar_w / 2.0 + bar_w * float(threshold)
+		draw_line(Vector2(tx, bar_y - 2.0), Vector2(tx, bar_y + 8.0), Color(0.06, 0.08, 0.1, 0.9), 2.0)
+
 func _draw_telegraph_and_bar(accent: Color) -> void:
+	if kind == "forge_sentinel":
+		_draw_forge_telegraph(accent)
+		_draw_world_bar(accent, 128.0, -254.0)
+		return
+	if kind == "crimson_sovereign":
+		_draw_crimson_telegraph(accent)
+		_draw_world_bar(accent, 128.0, -236.0)
+		return
 	var s := facing
 	if state == "windup":
 		var radius := attack_range
@@ -423,8 +845,9 @@ func _walk_swing(rate: float = 9.0) -> float:
 	return sin(elapsed * rate)
 
 func _draw_trooper(flash: bool, accent: Color) -> void:
-	var steel := Color("#eef4f6") if flash else Color("#687781")
-	var dark := Color("#26333b")
+	var is_slag := kind == "slag_trooper"
+	var steel := Color("#eef4f6") if flash else (Color("#4b3530") if is_slag else Color("#687781"))
+	var dark := Color("#1d1514") if is_slag else Color("#26333b")
 	var bob := sin(elapsed * 7.0) * 1.4
 	var step := _walk_swing() * 6.0
 	var wind := 1.0 if state == "windup" else 0.0
@@ -448,6 +871,12 @@ func _draw_trooper(flash: bool, accent: Color) -> void:
 	var tip := hand + Vector2(28, -8.0 - wind * 20.0 + (1.0 - wind) * 6.0)
 	draw_line(hand, tip, Color("#a9b6bd"), 5.0, true)
 	draw_line(tip, tip + Vector2(14, -6.0 - wind * 16.0), accent, 4.0, true)
+	if is_slag:
+		# Molten seams bleeding through fire-baked plating.
+		draw_line(Vector2(-10, -80 + bob), Vector2(-4, -70 + bob), accent, 2.2, true)
+		draw_line(Vector2(-4, -70 + bob), Vector2(-9, -58 + bob), accent, 2.2, true)
+		draw_line(Vector2(13, -82 + bob), Vector2(9, -68 + bob), accent, 2.0, true)
+		draw_circle(Vector2(0, -44 + bob), 4.0 + 1.2 * sin(elapsed * 8.0), Color(accent.r, accent.g, accent.b, 0.65))
 
 func _draw_drone(flash: bool, accent: Color) -> void:
 	var steel := Color("#eef4f6") if flash else Color("#5d707c")
@@ -479,8 +908,9 @@ func _draw_drone(flash: bool, accent: Color) -> void:
 		draw_circle(Vector2(26.0, 8.0), 4.0 + 6.0 * charge, Color(accent.r, accent.g, accent.b, 0.55))
 
 func _draw_reaver(flash: bool, accent: Color) -> void:
-	var steel := Color("#f3ecff") if flash else Color("#4a3a63")
-	var dark := Color("#1e1730")
+	var is_magma := kind == "magma_reaver"
+	var steel := Color("#f3ecff") if flash else (Color("#6b2c26") if is_magma else Color("#4a3a63"))
+	var dark := Color("#25100f") if is_magma else Color("#1e1730")
 	var flap := sin(elapsed * 11.0)
 	var wy := -58.0
 	# Wings.
@@ -519,10 +949,17 @@ func _draw_reaver(flash: bool, accent: Color) -> void:
 	if charge > 0.0:
 		draw_circle(Vector2(26.0, wy - 2.0), 5.0 + 10.0 * charge, Color(accent.r, accent.g, accent.b, 0.5))
 		draw_circle(Vector2(26.0, wy - 2.0), 2.5 + 4.0 * charge, Color("#ffffff"))
+	if is_magma:
+		# Venting cinders trail from the wings and tail.
+		for k in range(3):
+			var puff := fmod(elapsed * 1.7 + float(k) * 0.37, 1.0)
+			draw_circle(Vector2(-28.0 - float(k) * 12.0, wy + 12.0 - puff * 24.0), 5.0 * (1.0 - puff) + 1.0, Color(1.0, 0.45, 0.16, 0.5 * (1.0 - puff)))
+		draw_circle(Vector2(6.0, wy + 2.0), 6.0 + 1.5 * sin(elapsed * 7.0), Color(1.0, 0.52, 0.18, 0.35))
 
 func _draw_gunner(flash: bool, accent: Color) -> void:
-	var steel := Color("#ffe9d6") if flash else Color("#6b6f78")
-	var dark := Color("#2b2e36")
+	var is_forge := kind == "forge_gunner"
+	var steel := Color("#ffe9d6") if flash else (Color("#4a3d38") if is_forge else Color("#6b6f78"))
+	var dark := Color("#1c1618") if is_forge else Color("#2b2e36")
 	var bob := sin(elapsed * 6.0) * 1.2
 	var step := _walk_swing(8.0) * 4.0
 	var recoil := 0.0
@@ -553,6 +990,9 @@ func _draw_gunner(flash: bool, accent: Color) -> void:
 	draw_rect(Rect2(42 + gx, -70 + gy, 34, 5), Color("#20272c"))
 	draw_rect(Rect2(22 + gx, -64 + gy, 8, 12), accent.darkened(0.25))
 	draw_rect(Rect2(-2 + gx, -74 + gy, 12, 14), Color("#4d5860"))
+	if is_forge:
+		draw_circle(Vector2(-26, -72 + bob), 5.0 + 1.0 * sin(elapsed * 9.0), Color(1.0, 0.52, 0.18, 0.65))
+		draw_line(Vector2(-20, -90 + bob), Vector2(-16, -74 + bob), accent, 2.5, true)
 	# Arms holding rifle.
 	draw_line(Vector2(16, -84 + bob), Vector2(16 + gx, -64 + gy), steel, 9.0, true)
 	draw_line(Vector2(-6, -82 + bob), Vector2(34 + gx, -66 + gy), steel.darkened(0.15), 8.0, true)
@@ -612,9 +1052,10 @@ func _draw_brute(flash: bool, accent: Color) -> void:
 		draw_circle(Vector2(46, -66), 9.0, accent)
 
 func _draw_elite(flash: bool, accent: Color) -> void:
-	var steel := Color("#fff7e6") if flash else Color("#454d5c")
-	var trim := Color("#e6c06a")
-	var dark := Color("#1d2129")
+	var is_crimson := kind == "crimson_guard"
+	var steel := Color("#fff7e6") if flash else (Color("#1c2029") if is_crimson else Color("#454d5c"))
+	var trim := Color("#c33a4c") if is_crimson else Color("#e6c06a")
+	var dark := Color("#0e1015") if is_crimson else Color("#1d2129")
 	var bob := sin(elapsed * 8.0) * 1.3
 	var step := _walk_swing(11.0) * 8.0
 	var wind := 1.0 if state == "windup" else 0.0
@@ -768,5 +1209,421 @@ func _draw_colossus(flash: bool, accent: Color) -> void:
 		draw_circle(Vector2(0, -236.0), 48.0 + 8.0 * sin(elapsed * 24.0), Color(accent.r, accent.g, accent.b, 0.34))
 	if wave > 0.0:
 		draw_arc(Vector2(0, -6.0), 255.0 * 0.54, 0.0, TAU, 36, Color(1.0, 0.3, 0.2, 0.5), 5.0, true)
+
+func _draw_fan_hints(origin_local: Vector2, count: int, col: Color, distance: float, spread: float) -> void:
+	for i in range(count):
+		var angle := lerpf(-spread, spread, float(i) / float(maxi(1, count - 1)))
+		var end_pt := origin_local + Vector2(cos(angle) * distance * facing, sin(angle) * distance)
+		draw_line(origin_local, end_pt, Color(col.r, col.g, col.b, 0.20), 3.0, true)
+		draw_circle(end_pt, 5.5 + 1.5 * sin(elapsed * 12.0 + float(i)), Color(col.r, col.g, col.b, 0.58))
+
+func _draw_beam(start: Vector2, length: float, col: Color, width: float) -> void:
+	var pulse := 0.86 + 0.14 * sin(elapsed * 38.0)
+	var w := width * pulse
+	draw_line(start, start + Vector2(length, 0.0), Color(col.r, col.g, col.b, 0.16), w * 1.9, true)
+	draw_line(start, start + Vector2(length, 0.0), Color(col.r, col.g, col.b, 0.72), w, true)
+	draw_line(start, start + Vector2(length, 0.0), Color("#fff7e8"), w * 0.30, true)
+	draw_circle(start, w * 0.72, Color(col.r, col.g, col.b, 0.45))
+	draw_circle(start, w * 0.34, Color("#ffffff"))
+	for i in range(5):
+		var t := fmod(elapsed * 2.6 + float(i) * 0.21, 1.0)
+		var px := start.x + length * t
+		var ang := elapsed * 11.0 + float(i) * 1.7
+		var off := Vector2(cos(ang), sin(ang)) * (w * 0.55 + 6.0)
+		draw_circle(Vector2(px, start.y) + off, 4.0, Color(1.0, 0.92, 0.74, 0.8))
+
+func _draw_forge_telegraph(accent: Color) -> void:
+	# Return early guard; keep accent in the signature for future phase tints.
+	if accent.a < 0.0:
+		return
+	var s := facing
+	var col := Color(1.0, 0.42, 0.12, 0.86)
+	if state == "windup":
+		if telegraph_kind == "jet_charge":
+			var lane := charge_speed * 0.7
+			var x0 := s * 70.0
+			var x1 := s * (70.0 + lane)
+			draw_line(Vector2(x0, -16), Vector2(x1, -16), Color(col.r, col.g, col.b, 0.22), 26.0)
+			for k in range(7):
+				var t0 := (float(k) + 0.12) / 7.0
+				var t1 := (float(k) + 0.55) / 7.0
+				draw_line(Vector2(lerpf(x0, x1, t0), -10), Vector2(lerpf(x0, x1, t1), -10), Color(col.r, col.g, col.b, 0.8), 5.0, true)
+				draw_line(Vector2(lerpf(x0, x1, t0), -22), Vector2(lerpf(x0, x1, t1), -22), Color(col.r, col.g, col.b, 0.42), 3.0, true)
+			draw_colored_polygon(PackedVector2Array([Vector2(x1, -34), Vector2(x1 + s * 28.0, -16), Vector2(x1, 2)]), Color(col.r, col.g, col.b, 0.6))
+		elif telegraph_kind == "laser":
+			var xa := s * 48.0
+			var xb := s * (48.0 + beam_length)
+			var pulse := 0.55 + 0.35 * sin(elapsed * 22.0)
+			draw_line(Vector2(xa, -54), Vector2(xb, -54), Color(col.r, col.g, col.b, 0.16 + 0.12 * pulse), 18.0)
+			draw_line(Vector2(xa, -54), Vector2(xb, -54), Color(col.r, col.g, col.b, 0.82), 2.5, true)
+			draw_line(Vector2(xa, -44), Vector2(xb, -44), Color(col.r, col.g, col.b, 0.28), 2.0, true)
+			for k in range(5):
+				var tx := xb - s * (30.0 + float(k) * 58.0)
+				draw_line(Vector2(tx, -66), Vector2(tx + s * 18.0, -54), Color(1.0, 0.72, 0.32, 0.72), 3.0, true)
+				draw_line(Vector2(tx, -42), Vector2(tx + s * 18.0, -54), Color(1.0, 0.72, 0.32, 0.72), 3.0, true)
+		elif telegraph_kind == "volley":
+			_draw_fan_hints(Vector2(s * 50.0, -152.0), 5, col, 300.0, 0.44)
+	elif state == "charging":
+		for k in range(5):
+			var sx := s * (30.0 - 34.0 - float(k) * 20.0)
+			draw_line(Vector2(sx, -186.0 + float(k) * 22.0), Vector2(sx - s * 74.0, -186.0 + float(k) * 22.0), Color(1.0, 0.58, 0.22, 0.55 - 0.07 * float(k)), 5.0, true)
+
+func _draw_forge_sentinel(flash: bool, accent: Color) -> void:
+	var steel := Color("#fff3e4") if flash else Color("#4a4f55")
+	var plate := Color("#fff3e4") if flash else Color("#2c3138")
+	var dark := Color("#15181c")
+	var brass := Color("#b97836")
+	var bob := sin(elapsed * 2.8) * 2.0
+	var step := _walk_swing(4.0) * 8.0
+	var wind := state == "windup"
+	var charge := state == "charging"
+	var beam := state == "laser"
+	var stagger := state == "recover"
+	var lean := 0.20 if charge else (0.16 if beam else (0.08 if stagger else 0.0))
+	# Phase aura.
+	if phase >= 2:
+		var pulse := 0.5 + 0.5 * sin(elapsed * (5.0 + float(phase)))
+		draw_circle(Vector2(0, -122), 126.0 + float(phase - 2) * 16.0 + 10.0 * pulse, Color(accent.r, accent.g, accent.b, 0.10))
+		draw_arc(Vector2(0, -122), 112.0 + 8.0 * pulse, 0.0, TAU, 40, Color(accent.r, accent.g, accent.b, 0.45), 3.5, true)
+	draw_set_transform(Vector2(0.0, 6.0 if stagger else 0.0), lean, Vector2(facing, 1.0))
+	# Jet pack and exhausts on the back.
+	draw_rect(Rect2(-72, -184 + bob, 30, 88), plate)
+	draw_rect(Rect2(-78, -174 + bob, 8, 54), dark)
+	draw_line(Vector2(-68, -172 + bob), Vector2(-50, -172 + bob), brass, 3.0, true)
+	var jet_boost := 1.0 if charge else (0.75 if wind and telegraph_kind == "jet_charge" else 0.35)
+	for j in range(2):
+		var jy := -118.0 + bob + float(j) * 28.0
+		var flame_len := (26.0 + 44.0 * jet_boost) * (0.85 + 0.15 * sin(elapsed * 26.0 + float(j)))
+		draw_colored_polygon(PackedVector2Array([Vector2(-76, jy - 8.0), Vector2(-76 - flame_len, jy), Vector2(-76, jy + 8.0)]), Color(accent.r, accent.g, accent.b, 0.72))
+		draw_colored_polygon(PackedVector2Array([Vector2(-76, jy - 4.0), Vector2(-76 - flame_len * 0.55, jy), Vector2(-76, jy + 4.0)]), Color("#fff4d6"))
+		draw_circle(Vector2(-76, jy), 6.0, Color(1.0, 0.86, 0.56, 0.8))
+	# Legs: armored pistons with broad hazard-striped feet.
+	for side in [-1.0, 1.0]:
+		var sf: float = float(side)
+		var foot_x := sf * 28.0 + step * (1.0 if sf > 0.0 else -1.0)
+		var hip := Vector2(sf * 26.0, -74.0 + bob)
+		var knee := Vector2(sf * 38.0, -40.0 + bob * 0.4)
+		var ankle := Vector2(foot_x, -12.0)
+		draw_line(hip, knee, plate, 24.0, true)
+		draw_line(knee, ankle, steel.darkened(0.22), 18.0, true)
+		draw_circle(knee, 13.0, brass.darkened(0.12))
+		draw_circle(knee, 6.0, dark)
+		draw_colored_polygon(PackedVector2Array([Vector2(foot_x - 26.0, 0), Vector2(foot_x - 20.0, -18.0), Vector2(foot_x + 22.0, -18.0), Vector2(foot_x + 36.0, 0)]), plate)
+		draw_line(Vector2(foot_x - 14.0, -14.0), Vector2(foot_x + 14.0, -14.0), accent, 3.0, true)
+		draw_line(Vector2(foot_x - 18.0, -6.0), Vector2(foot_x + 26.0, -6.0), Color("#e0a02e"), 3.0, true)
+	# Pelvis and hazard-striped waist.
+	draw_rect(Rect2(-40, -92 + bob, 80, 26), plate)
+	for h in range(4):
+		draw_line(Vector2(-30.0 + float(h) * 16.0, -86 + bob), Vector2(-22.0 + float(h) * 16.0, -72 + bob), Color("#d9a132"), 5.0, true)
+	# Furnace torso shell.
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-48, -186 + bob), Vector2(44, -186 + bob), Vector2(60, -150 + bob),
+		Vector2(48, -92 + bob), Vector2(-44, -92 + bob), Vector2(-58, -150 + bob)
+	]), steel)
+	draw_polyline(PackedVector2Array([
+		Vector2(-48, -186 + bob), Vector2(44, -186 + bob), Vector2(60, -150 + bob),
+		Vector2(48, -92 + bob), Vector2(-44, -92 + bob), Vector2(-58, -150 + bob), Vector2(-48, -186 + bob)
+	]), dark, 4.0, true)
+	draw_colored_polygon(PackedVector2Array([Vector2(-36, -174 + bob), Vector2(36, -174 + bob), Vector2(42, -110 + bob), Vector2(-38, -110 + bob)]), plate)
+	# Central furnace core.
+	var core_pulse := 0.75 + 0.25 * sin(elapsed * (6.0 + float(phase)))
+	draw_circle(Vector2(0, -140 + bob), 34.0 + 4.0 * core_pulse, Color(accent.r, accent.g, accent.b, 0.20))
+	draw_circle(Vector2(0, -140 + bob), 23.0, dark)
+	draw_circle(Vector2(0, -140 + bob), 18.0, Color(accent.r, accent.g, accent.b, 0.9))
+	draw_circle(Vector2(0, -140 + bob), 9.0 + 2.0 * core_pulse, Color("#fff3cf"))
+	for ang in range(0, 360, 45):
+		var dir := Vector2.RIGHT.rotated(deg_to_rad(float(ang)))
+		draw_line(Vector2(0, -140 + bob) + dir * 23.0, Vector2(0, -140 + bob) + dir * 30.0, brass, 3.0, true)
+	for g in range(-1, 2):
+		draw_line(Vector2(float(g) * 10.0 - 5.0, -152 + bob), Vector2(float(g) * 10.0 + 5.0, -128 + bob), Color(0.08, 0.07, 0.06, 0.55), 3.0, true)
+	# Shoulder missile pods.
+	var pod_open := 1.0 if (wind and telegraph_kind == "volley") else 0.0
+	for side in [-1.0, 1.0]:
+		var sf2: float = float(side)
+		var pod_x := sf2 * 60.0
+		var pod_y := -188.0 + bob
+		draw_rect(Rect2(pod_x - 26.0, pod_y - 16.0, 52.0, 40.0), plate)
+		draw_rect(Rect2(pod_x - 26.0, pod_y - 16.0, 52.0, 8.0), brass)
+		for tube in range(3):
+			var tx := pod_x - 15.0 + float(tube) * 15.0
+			draw_circle(Vector2(tx, pod_y - 5.0), 4.5, dark)
+			if pod_open > 0.0:
+				draw_circle(Vector2(tx, pod_y - 5.0), 2.5 + 1.5 * sin(elapsed * 18.0 + float(tube)), Color(1.0, 0.72, 0.32, 0.85))
+	# Head and sensor antenna.
+	var hx := 14.0
+	var hy := -212.0 + bob
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(hx - 20.0, hy + 12.0), Vector2(hx - 14.0, hy - 18.0), Vector2(hx + 14.0, hy - 22.0),
+		Vector2(hx + 26.0, hy - 4.0), Vector2(hx + 18.0, hy + 14.0)
+	]), steel.lightened(0.06))
+	draw_line(Vector2(hx - 2.0, hy - 6.0), Vector2(hx + 22.0, hy - 4.0), accent, 6.0, true)
+	draw_circle(Vector2(hx + 21.0, hy - 4.0), 4.0, Color("#fff6df"))
+	draw_line(Vector2(hx - 10.0, hy - 20.0), Vector2(hx - 20.0, hy - 42.0), brass, 4.0, true)
+	draw_circle(Vector2(hx - 20.0, hy - 42.0), 4.0, accent)
+	# Front arm with furnace lance / emitter.
+	var aim_pulse := 1.0 if (wind and (telegraph_kind == "laser" or telegraph_kind == "jet_charge")) else 0.0
+	var front_shoulder := Vector2(48.0, -166.0 + bob)
+	var front_hand := Vector2(86.0, -132.0 + bob)
+	if stagger:
+		front_hand = Vector2(74.0, -94.0 + bob)
+	elif beam:
+		front_hand = Vector2(94.0, -126.0 + bob)
+	draw_line(front_shoulder, front_shoulder.lerp(front_hand, 0.55), plate, 26.0, true)
+	draw_line(front_shoulder.lerp(front_hand, 0.45), front_hand, steel.darkened(0.1), 20.0, true)
+	draw_circle(front_shoulder, 24.0, plate)
+	draw_circle(front_shoulder, 12.0, brass)
+	draw_rect(Rect2(front_hand.x - 4.0, front_hand.y - 12.0, 58.0, 22.0), plate)
+	draw_rect(Rect2(front_hand.x + 40.0, front_hand.y - 8.0, 22.0, 14.0), steel.darkened(0.2))
+	draw_circle(Vector2(front_hand.x + 64.0, front_hand.y - 1.0), 9.0, dark)
+	draw_circle(Vector2(front_hand.x + 64.0, front_hand.y - 1.0), 5.0 + 2.0 * aim_pulse, accent)
+	draw_rect(Rect2(front_hand.x + 10.0, front_hand.y - 18.0, 16.0, 6.0), brass)
+	# Rear arm with clamp.
+	var rear_shoulder := Vector2(-48.0, -164.0 + bob)
+	var rear_hand := Vector2(-84.0, -112.0 + bob)
+	if charge:
+		rear_hand = Vector2(-94.0, -104.0 + bob)
+	draw_line(rear_shoulder, rear_shoulder.lerp(rear_hand, 0.55), plate, 24.0, true)
+	draw_line(rear_shoulder.lerp(rear_hand, 0.45), rear_hand, steel.darkened(0.1), 18.0, true)
+	draw_circle(rear_shoulder, 22.0, plate)
+	draw_circle(rear_shoulder, 11.0, brass)
+	for claw in range(3):
+		var claw_ang := -0.45 + float(claw) * 0.45
+		draw_line(rear_hand, rear_hand + Vector2(cos(claw_ang), sin(claw_ang)) * 28.0, steel, 6.0, true)
+	draw_circle(rear_hand, 9.0, dark)
+	# Charge glow and laser beam.
+	if wind:
+		var charge_k := 1.0 - clampf(telegraph_timer / 0.72, 0.0, 1.0)
+		draw_circle(Vector2(front_hand.x + 64.0, front_hand.y - 1.0), 12.0 + 16.0 * charge_k, Color(accent.r, accent.g, accent.b, 0.22 + 0.25 * charge_k))
+	if beam:
+		_draw_beam(Vector2(108.0, -130.0), beam_length, accent, 34.0)
+	# Phase 3: molten fractures creep across the shell.
+	if phase >= 3:
+		draw_polyline(PackedVector2Array([Vector2(-26, -180 + bob), Vector2(-18, -166 + bob), Vector2(-28, -154 + bob)]), accent, 3.0, true)
+		draw_polyline(PackedVector2Array([Vector2(30, -184 + bob), Vector2(24, -170 + bob), Vector2(34, -158 + bob)]), accent, 3.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(facing, 1.0))
+
+func _draw_crimson_telegraph(accent: Color) -> void:
+	if accent.a < 0.0:
+		return
+	var s := facing
+	var col := Color(1.0, 0.24, 0.30, 0.86)
+	if state == "windup":
+		match telegraph_kind:
+			"fan":
+				_draw_fan_hints(Vector2(s * 56.0, -126.0), fan_count, col, 320.0, 0.44)
+			"beam":
+				var xa := s * 56.0
+				var xb := s * (56.0 + beam_length)
+				var pulse := 0.55 + 0.35 * sin(elapsed * 24.0)
+				draw_line(Vector2(xa, -46), Vector2(xb, -46), Color(col.r, col.g, col.b, 0.15 + 0.12 * pulse), 18.0)
+				draw_line(Vector2(xa, -46), Vector2(xb, -46), Color(col.r, col.g, col.b, 0.84), 2.5, true)
+				for k in range(5):
+					var tx := xb - s * (24.0 + float(k) * 56.0)
+					draw_line(Vector2(tx, -58), Vector2(tx + s * 16.0, -46), Color(1.0, 0.54, 0.50, 0.76), 3.0, true)
+					draw_line(Vector2(tx, -34), Vector2(tx + s * 16.0, -46), Color(1.0, 0.54, 0.50, 0.76), 3.0, true)
+			"rush":
+				var lane := charge_speed * charge_duration
+				var x0 := s * 50.0
+				var x1 := s * (50.0 + lane)
+				draw_line(Vector2(x0, -14), Vector2(x1, -14), Color(col.r, col.g, col.b, 0.20), 22.0)
+				for k in range(6):
+					var t0 := (float(k) + 0.10) / 6.0
+					var t1 := (float(k) + 0.50) / 6.0
+					draw_line(Vector2(lerpf(x0, x1, t0), -8), Vector2(lerpf(x0, x1, t1), -8), Color(col.r, col.g, col.b, 0.82), 4.5, true)
+				draw_colored_polygon(PackedVector2Array([Vector2(x1, -28), Vector2(x1 + s * 24.0, -14), Vector2(x1, 0)]), Color(col.r, col.g, col.b, 0.62))
+	elif state == "charging":
+		for k in range(6):
+			var yy := -190.0 + float(k) * 30.0
+			var sx := -s * (20.0 + float(k % 3) * 18.0)
+			draw_line(Vector2(sx, yy), Vector2(sx - s * (68.0 + float(k % 2) * 26.0), yy), Color(1.0, 0.28, 0.24, 0.42), 4.0, true)
+
+func _draw_crimson_sovereign(flash: bool, accent: Color) -> void:
+	# Original character design: a crowned crimson-skull warlord in a black coat
+	# bearing a cog-sun emblem (not Marvel's Red Skull or any Hydra insignia).
+	var coat := Color("#f7ece8") if flash else Color("#14161d")
+	var coat_hi := Color("#f7ece8") if flash else Color("#252a36")
+	var dark := Color("#090a0e")
+	var gold := Color("#d4a64d")
+	var crimson_cloth := Color("#a51c32")
+	var bone := Color("#ffe3d8") if flash else Color("#c92a3f")
+	var bone_hi := Color("#ffe3d8") if flash else Color("#e95d60")
+	var bone_lo := Color("#ffe3d8") if flash else Color("#8e1428")
+	var socket := Color("#24070b")
+	var lit_eye := Color("#ffd56a") if phase < 3 else Color("#fff2c2")
+	var bob := sin(elapsed * 3.4) * 1.8
+	var step := _walk_swing(7.0) * 7.0
+	var wind := state == "windup"
+	var charge2 := state == "charging"
+	var beam2 := state == "laser"
+	var stagger := state == "recover"
+	var lean := 0.30 if charge2 else (0.10 if stagger else 0.04)
+	# Phase auras.
+	if phase >= 2:
+		var pulse := 0.5 + 0.5 * sin(elapsed * (5.5 + float(phase)))
+		draw_circle(Vector2(0, -112), 92.0 + 10.0 * pulse + float(phase - 2) * 14.0, Color(accent.r, accent.g, accent.b, 0.11))
+		draw_arc(Vector2(0, -112), 82.0 + 8.0 * pulse, 0.0, TAU, 38, Color(accent.r, accent.g, accent.b, 0.42), 3.0, true)
+		for k in range(5):
+			var mote_ang := elapsed * 1.8 + float(k) * 1.26
+			var mote_pos := Vector2(cos(mote_ang) * 74.0, -112.0 + sin(mote_ang * 1.3) * 24.0)
+			draw_circle(mote_pos, 3.0 + 1.5 * sin(elapsed * 9.0 + float(k)), Color(accent.r, accent.g, accent.b, 0.55))
+	draw_set_transform(Vector2(0.0, 5.0 if stagger else 0.0), lean, Vector2(facing, 1.0))
+	# Flowing greatcoat cape with crimson lining.
+	var wave := sin(elapsed * 5.0) * 7.0 + (46.0 if charge2 else (20.0 if phase >= 3 else 0.0))
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-12, -160 + bob), Vector2(-58 - wave, -152 + bob), Vector2(-94 - wave * 1.25, -96 + bob * 0.5),
+		Vector2(-72 - wave, -48), Vector2(-48 - wave * 0.5, -74), Vector2(-24, -82)
+	]), coat)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-24 - wave * 0.35, -144 + bob), Vector2(-62 - wave, -122 + bob * 0.6), Vector2(-78 - wave * 1.05, -86 + bob * 0.4),
+		Vector2(-62 - wave, -58), Vector2(-46 - wave * 0.5, -84), Vector2(-28, -92)
+	]), crimson_cloth)
+	if phase >= 3:
+		draw_colored_polygon(PackedVector2Array([Vector2(-88 - wave * 1.25, -88 + bob * 0.5), Vector2(-112 - wave * 1.4, -70), Vector2(-82 - wave * 1.2, -62)]), coat)
+		draw_line(Vector2(-64 - wave, -58), Vector2(-72 - wave, -34), crimson_cloth, 5.0, true)
+	# Legs and tall boots.
+	for side in [-1.0, 1.0]:
+		var sf: float = float(side)
+		var foot := Vector2(sf * 12.0 + step * (1.0 if sf > 0.0 else -1.0), -4.0)
+		draw_line(Vector2(sf * 11.0, -74 + bob), Vector2(sf * 14.0, -34), dark, 15.0, true)
+		draw_line(Vector2(sf * 14.0, -34), foot, coat_hi, 13.0, true)
+		draw_colored_polygon(PackedVector2Array([Vector2(foot.x - 10.0, 0), Vector2(foot.x - 8.0, -12.0), Vector2(foot.x + 16.0, -10.0), Vector2(foot.x + 24.0, 0)]), dark)
+		draw_line(Vector2(sf * 12.0, -44), Vector2(sf * 15.0, -16), gold, 2.5, true)
+	# Long coat tails below the waist.
+	draw_colored_polygon(PackedVector2Array([Vector2(-26, -88 + bob), Vector2(28, -88 + bob), Vector2(44, -30), Vector2(10, -42), Vector2(-8, -24), Vector2(-46, -34)]), coat)
+	draw_line(Vector2(0, -82 + bob), Vector2(2, -36), coat_hi, 4.0, true)
+	draw_line(Vector2(-40, -42), Vector2(-10, -30), gold, 2.5, true)
+	draw_line(Vector2(40, -38), Vector2(12, -30), gold, 2.5, true)
+	# Torso: double-breasted black uniform with crimson sash.
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-27, -162 + bob), Vector2(28, -162 + bob), Vector2(25, -86 + bob), Vector2(-24, -86 + bob)
+	]), coat)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(-18, -154 + bob), Vector2(20, -154 + bob), Vector2(18, -94 + bob), Vector2(-16, -94 + bob)
+	]), coat_hi)
+	draw_line(Vector2(-23, -146 + bob), Vector2(22, -98 + bob), crimson_cloth, 8.0, true)
+	draw_line(Vector2(-21, -150 + bob), Vector2(24, -102 + bob), accent.lightened(0.16), 2.5, true)
+	for btn in range(3):
+		draw_circle(Vector2(14.0, -146.0 + bob + float(btn) * 15.0), 2.8, gold)
+		draw_circle(Vector2(-13.0, -142.0 + bob + float(btn) * 15.0), 2.4, gold.darkened(0.12))
+	# Emblem: iron cog-sun (original emblem, not a skull or octopus mark).
+	var emblem := Vector2(2.0, -126.0 + bob)
+	draw_circle(emblem, 12.5, dark)
+	draw_circle(emblem, 9.5, gold.darkened(0.15))
+	for tooth in range(8):
+		var tooth_dir := Vector2.RIGHT.rotated(float(tooth) * PI * 0.25 + 0.2)
+		draw_line(emblem + tooth_dir * 9.0, emblem + tooth_dir * 15.0, gold, 3.5, true)
+	draw_circle(emblem, 5.0 + 0.8 * sin(elapsed * 7.0), accent.lightened(0.12))
+	draw_circle(emblem, 2.0, Color("#fff2d0"))
+	# Epaulettes with gold fringe.
+	for side in [-1.0, 1.0]:
+		var epf: float = float(side)
+		draw_line(Vector2(epf * 26.0, -158 + bob), Vector2(epf * 44.0, -162 + bob), gold, 10.0, true)
+		draw_circle(Vector2(epf * 31.0, -160 + bob), 8.0, gold)
+		for fringe in range(3):
+			draw_line(Vector2(epf * (33.0 + float(fringe) * 4.0), -158 + bob), Vector2(epf * (34.0 + float(fringe) * 4.5), -146 + bob), gold.darkened(0.12), 2.5, true)
+	# High coat collar.
+	draw_colored_polygon(PackedVector2Array([Vector2(-25, -164 + bob), Vector2(-16, -180 + bob), Vector2(-4, -162 + bob)]), coat_hi)
+	draw_colored_polygon(PackedVector2Array([Vector2(25, -164 + bob), Vector2(18, -180 + bob), Vector2(6, -162 + bob)]), coat_hi)
+	# Rear arm.
+	var rear_shoulder := Vector2(-26.0, -154.0 + bob)
+	var rear_elbow := Vector2(-38.0, -124.0 + bob)
+	var rear_hand := Vector2(-26.0, -100.0 + bob)
+	if wind and telegraph_kind == "fan":
+		rear_elbow = Vector2(-46.0, -138.0 + bob)
+		rear_hand = Vector2(-56.0, -164.0 + bob)
+	draw_line(rear_shoulder, rear_elbow, coat_hi, 13.0, true)
+	draw_line(rear_elbow, rear_hand, coat, 11.0, true)
+	draw_circle(rear_hand, 6.5, dark)
+	draw_line(rear_hand + Vector2(-5, 0), rear_hand + Vector2(5, 4), gold, 2.5, true)
+	# Head: crimson skull mask fused to a jagged iron crown.
+	var hc := Vector2(4.0, -198.0 + bob)
+	# Neck.
+	draw_rect(Rect2(-3.0 + bob * 0.0, -182.0 + bob, 14.0, 18.0), dark)
+	# Skull cranium and angular jaw.
+	draw_circle(hc, 20.0, bone)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(hc.x - 15.0, hc.y + 4.0), Vector2(hc.x + 15.0, hc.y + 4.0),
+		Vector2(hc.x + 12.0, hc.y + 18.0), Vector2(hc.x + 6.0, hc.y + 28.0),
+		Vector2(hc.x - 5.0, hc.y + 28.0), Vector2(hc.x - 13.0, hc.y + 16.0)
+	]), bone)
+	draw_line(Vector2(hc.x - 13.0, hc.y + 12.0), Vector2(hc.x - 6.0, hc.y + 17.0), bone_lo, 3.0, true)
+	draw_line(Vector2(hc.x + 13.0, hc.y + 12.0), Vector2(hc.x + 7.0, hc.y + 17.0), bone_lo, 3.0, true)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(hc.x - 9.0, hc.y - 10.0), Vector2(hc.x + 8.0, hc.y - 12.0), Vector2(hc.x + 14.0, hc.y - 2.0),
+		Vector2(hc.x + 2.0, hc.y + 1.0), Vector2(hc.x - 10.0, hc.y + 1.0)
+	]), bone_hi)
+	# Eye sockets and burning eyes.
+	draw_circle(hc + Vector2(-7.5, -2.0), 5.6, socket)
+	draw_circle(hc + Vector2(8.0, -2.5), 6.0, socket)
+	draw_colored_polygon(PackedVector2Array([Vector2(hc.x - 14.0, hc.y - 9.0), Vector2(hc.x - 2.0, hc.y - 5.0), Vector2(hc.x - 5.0, hc.y - 2.0)]), socket)
+	draw_colored_polygon(PackedVector2Array([Vector2(hc.x + 15.0, hc.y - 10.0), Vector2(hc.x + 2.0, hc.y - 6.0), Vector2(hc.x + 5.0, hc.y - 2.0)]), socket)
+	var eye_pulse := 0.75 + 0.25 * sin(elapsed * 8.0)
+	draw_circle(hc + Vector2(-7.5, -1.5), 2.4 * eye_pulse + 0.6, lit_eye)
+	draw_circle(hc + Vector2(8.0, -2.0), 2.7 * eye_pulse + 0.6, lit_eye)
+	# Nasal cavity and teeth.
+	draw_colored_polygon(PackedVector2Array([Vector2(hc.x, hc.y + 4.0), Vector2(hc.x - 3.0, hc.y + 10.0), Vector2(hc.x + 3.0, hc.y + 10.0)]), socket)
+	draw_line(Vector2(hc.x - 8.0, hc.y + 17.0), Vector2(hc.x + 8.0, hc.y + 17.0), socket, 2.4, true)
+	for tooth in range(4):
+		var tx2 := hc.x - 6.0 + float(tooth) * 4.0
+		draw_line(Vector2(tx2, hc.y + 17.0), Vector2(tx2, hc.y + 22.0), socket, 1.8, true)
+	# Jagged iron crown.
+	draw_line(Vector2(hc.x - 19.0, hc.y - 10.0), Vector2(hc.x + 19.0, hc.y - 10.0), dark, 7.0, true)
+	draw_line(Vector2(hc.x - 19.0, hc.y - 9.0), Vector2(hc.x + 19.0, hc.y - 9.0), gold.darkened(0.2), 2.0, true)
+	draw_colored_polygon(PackedVector2Array([Vector2(hc.x - 16.0, hc.y - 12.0), Vector2(hc.x - 12.0, hc.y - 32.0), Vector2(hc.x - 5.0, hc.y - 13.0)]), dark)
+	draw_colored_polygon(PackedVector2Array([Vector2(hc.x - 5.0, hc.y - 13.0), Vector2(hc.x, hc.y - 40.0), Vector2(hc.x + 6.0, hc.y - 13.0)]), dark)
+	draw_colored_polygon(PackedVector2Array([Vector2(hc.x + 6.0, hc.y - 13.0), Vector2(hc.x + 13.0, hc.y - 30.0), Vector2(hc.x + 17.0, hc.y - 11.0)]), dark)
+	draw_circle(Vector2(hc.x, hc.y - 13.0), 3.2, accent.lightened(0.15))
+	# Front arm and cog-sun scepter.
+	var hand := Vector2(36.0, -108.0 + bob)
+	var tip := Vector2(64.0, -146.0 + bob)
+	if wind:
+		if telegraph_kind == "fan":
+			hand = Vector2(44.0, -146.0 + bob)
+			tip = Vector2(78.0, -190.0 + bob)
+		elif telegraph_kind == "beam":
+			hand = Vector2(46.0, -128.0 + bob)
+			tip = Vector2(98.0, -126.0 + bob)
+		elif telegraph_kind == "rush":
+			hand = Vector2(24.0, -102.0 + bob)
+			tip = Vector2(48.0, -66.0 + bob)
+	elif beam2:
+		hand = Vector2(48.0, -126.0 + bob)
+		tip = Vector2(102.0, -126.0 + bob)
+	elif charge2:
+		hand = Vector2(22.0, -102.0 + bob)
+		tip = Vector2(48.0, -68.0 + bob)
+	elif stagger:
+		hand = Vector2(30.0, -96.0 + bob)
+		tip = Vector2(56.0, -76.0 + bob)
+	var front_shoulder := Vector2(25.0, -154.0 + bob)
+	var front_elbow := front_shoulder.lerp(hand, 0.52) + Vector2(7.0, 5.0)
+	draw_line(front_shoulder, front_elbow, coat_hi, 13.0, true)
+	draw_line(front_elbow, hand, coat, 11.0, true)
+	draw_circle(front_elbow, 6.0, gold.darkened(0.1))
+	draw_circle(hand, 7.0, dark)
+	# Staff shaft and cog-sun head.
+	draw_line(hand, tip, gold.darkened(0.2), 5.0, true)
+	draw_line(hand.lerp(tip, 0.15), hand.lerp(tip, 0.85), gold.lightened(0.2), 2.0, true)
+	var scepter_glow := 1.0 if (wind or beam2) else 0.45
+	draw_circle(tip, 17.0 + 4.0 * scepter_glow, Color(accent.r, accent.g, accent.b, 0.20))
+	for tooth2 in range(6):
+		var spos := tip + Vector2.RIGHT.rotated(float(tooth2) * PI / 3.0 + elapsed * 0.8) * 12.0
+		draw_line(tip + Vector2.RIGHT.rotated(float(tooth2) * PI / 3.0 + elapsed * 0.8) * 9.0, spos, gold, 3.0, true)
+	draw_circle(tip, 9.0, dark)
+	draw_circle(tip, 7.0, accent)
+	draw_circle(tip, 3.0, Color("#fff2d0"))
+	if (wind and telegraph_kind == "fan") or beam2:
+		var cast_pulse := 0.6 + 0.4 * sin(elapsed * 20.0)
+		draw_circle(tip, 20.0 + 8.0 * cast_pulse, Color(accent.r, accent.g, accent.b, 0.26))
+		draw_circle(tip, 7.0 + 3.0 * cast_pulse, Color("#fff4dc"))
+	# Crimson beam during the active window.
+	if beam2:
+		_draw_beam(Vector2(106.0, -126.0), beam_length, accent, 28.0)
+	# Phase 3: blazing eye trails and crown flame.
+	if phase >= 3:
+		draw_line(hc + Vector2(-8.0, -3.0), hc + Vector2(-24.0, -8.0), Color(1.0, 0.72, 0.26, 0.7), 3.0, true)
+		draw_line(hc + Vector2(8.0, -3.0), hc + Vector2(26.0, -7.0), Color(1.0, 0.72, 0.26, 0.7), 3.0, true)
+		draw_circle(Vector2(hc.x, hc.y - 40.0), 5.0 + 2.0 * sin(elapsed * 12.0), Color(1.0, 0.8, 0.42, 0.85))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2(facing, 1.0))
 
 # @@END@@

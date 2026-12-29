@@ -513,6 +513,22 @@ func add_ultimate(amount: float) -> void:
 	ultimate = minf(100.0, ultimate + amount)
 	stats_changed.emit()
 
+func heal(amount: int) -> int:
+	# Restores health up to MAX_HEALTH and returns the amount actually healed.
+	var before := health
+	health = mini(MAX_HEALTH, health + maxi(0, amount))
+	if health != before:
+		stats_changed.emit()
+	return health - before
+
+func restore_energy(amount: float) -> float:
+	# Restores energy up to MAX_ENERGY and returns the energy actually added.
+	var before := energy
+	energy = minf(MAX_ENERGY, energy + maxf(0.0, amount))
+	if not is_equal_approx(energy, before):
+		stats_changed.emit()
+	return energy - before
+
 func take_damage(amount: int, source_x: float) -> void:
 	if not is_active or is_dead or invulnerability > 0.0:
 		return

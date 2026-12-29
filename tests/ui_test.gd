@@ -223,6 +223,16 @@ func _run() -> void:
 	await mouse_click(menu_button_center("back"))
 	check(hud.menu_page == "main", "settings BACK returns to main page")
 
+	# --- Round 2 button on the title menu --------------------------------
+	check(hud._menu_buttons(screen).has("stage2"), "main menu exposes a Round 2 button")
+	await mouse_click(menu_button_center("stage2"))
+	check(game.state == "playing" and game.current_level_index == 1 and game.objective == "Push into the Iron Foundry" and game.hazards.size() == 4, "clicking ROUND 2 starts The Iron Foundry with its vents and objective")
+	var stage2_background = game.get_node("Background")
+	check(int(stage2_background.theme_index) == 1, "Round 2 switches the background to the foundry theme")
+	game.return_to_menu()
+	await wait_process(2)
+	check(game.state == "menu" and game.current_level_index == 0 and game.hud.menu_page == "main" and game.enemies.is_empty(), "returning to the title from Round 2 resets to Round 1 and clears entities")
+
 	# Start a run from the settings page via mouse.
 	await mouse_click(menu_button_center("start"))
 	check(game.state == "playing" and player.is_active, "clicking START GAME starts a run")
@@ -509,6 +519,98 @@ func _run() -> void:
 	check(frozen.position.x == dead_x, "enemies freeze on the defeat screen")
 	await mouse_click(end_button_center("menu"))
 	check(game.state == "menu" and game.enemies.is_empty() and game.hud.menu_page == "main", "MAIN MENU on defeat returns to title")
+
+	# --- Round 1 victory NEXT button, Enter shortcut and per-round progress
+	game.start_game(0)
+	await wait_process(2)
+	var r1_old_best: int = game.best_scores[0]
+	game.score = maxi(r1_old_best + 300, 6200)
+	game.shards = 150
+	game.defeated_count = 11
+	game.elapsed = 142.0
+	game.phase_supplies_dropped = 1
+	game.phase_supplies_collected = 1
+	game.supply_hp_restored = 25
+	game.supply_energy_restored = 35.0
+	game.complete_level()
+	await wait_process(2)
+	check(game.state == "victory" and game.current_level_index == 0 and game.has_next_level(), "Round 1 victory keeps Round 2 available")
+	var r1_buttons: Dictionary = hud._end_buttons(screen)
+	check(r1_buttons.has("next") and r1_buttons.has("retry") and r1_buttons.has("menu"), "Round 1 victory end screen offers NEXT, replay and menu")
+	await send_key(KEY_ENTER)
+	check(game.state == "playing" and game.current_level_index == 1 and game.objective == "Push into the Iron Foundry", "Enter on Round 1 victory starts Round 2")
+	var progress_after_r1 := ConfigFile.new()
+	var progress_r1_ok := progress_after_r1.load(PROGRESS_FILE) == OK
+	check(progress_r1_ok and int(progress_after_r1.get_value("progress", "level_1_best", -1)) == game.best_scores[0] and bool(progress_after_r1.get_value("progress", "level_1_cleared", false)), "Round 1 victory persists its best score and clear flag")
+
+	# --- Round 2 victory, replay, no NEXT and both-round persistence ------
+	var r2_old_best: int = game.best_scores[1]
+	game.score = maxi(r2_old_best + 450, 8800)
+	game.shards = 190
+	game.defeated_count = 17
+	game.elapsed = 218.0
+	game.phase_supplies_dropped = 4
+	game.phase_supplies_collected = 4
+	game.supply_hp_restored = 125
+	game.supply_energy_restored = 185.0
+	game.complete_level()
+	await wait_process(2)
+	check(game.state == "victory" and game.current_level_index == 1 and not game.has_next_level(), "Round 2 complete_level enters its own victory state")
+	var r2_buttons: Dictionary = hud._end_buttons(screen)
+	check(not r2_buttons.has("next") and r2_buttons.has("retry") and r2_buttons.has("menu"), "Round 2 victory end screen offers replay and menu but no next round")
+	var progress_after_r2 := ConfigFile.new()
+	var progress_r2_ok := progress_after_r2.load(PROGRESS_FILE) == OK
+	check(progress_r2_ok and int(progress_after_r2.get_value("progress", "level_2_best", -1)) == game.best_scores[1] and bool(progress_after_r2.get_value("progress", "level_2_cleared", false)) and int(progress_after_r2.get_value("progress", "level_1_best", -1)) == game.best_scores[0] and bool(progress_after_r2.get_value("progress", "level_1_cleared", false)), "Round 2 victory persists both rounds' best scores and clear flags")
+	game.best_scores[0] = 0
+	game.best_scores[1] = 0
+	game.cleared[0] = false
+	game.cleared[1] = false
+	game.best_score = 0
+	game.victories = 0
+	game._load_progress()
+	check(game.cleared[0] and game.cleared[1] and game.best_scores[1] == int(progress_after_r2.get_value("progress", "level_2_best", -1)) and str(game.progress_summary()).contains("ROUND 2") and str(game.progress_summary()).contains("CLEAR"), "both rounds' records reload from disk and the summary shows Round 2 cleared")
+	await mouse_click(end_button_center("retry"))
+	check(game.state == "playing" and game.current_level_index == 1 and player.health == 100 and game.hazards.size() == 4 and game.boss_defeated == false, "PLAY AGAIN on Round 2 victory restarts the Iron Foundry")
+
+	# --- Mouse NEXT flow, Round 2 defeat/menu and Round 2 pause restart ---
+	game.start_game(0)
+	await wait_process(2)
+	game.complete_level()
+	await wait_process(2)
+	await mouse_click(end_button_center("next"))
+	check(game.state == "playing" and game.current_level_index == 1 and game.objective == "Push into the Iron Foundry", "clicking NEXT on Round 1 victory starts Round 2")
+	player.position = Vector2(180, 560)
+	player.invulnerability = 0.0
+	player.take_damage(1000, player.position.x + 50.0)
+	await wait_process(2)
+	check(game.state == "defeat" and game.objective == "The Foundry claims another", "defeat in Round 2 uses the Foundry defeat objective")
+	await mouse_click(end_button_center("menu"))
+	check(game.state == "menu" and game.current_level_index == 0 and game.hud.menu_page == "main", "MAIN MENU from a Round 2 defeat returns to the title and resets to Round 1")
+	await mouse_click(menu_button_center("stage2"))
+	await wait_process(2)
+	game.elapsed = 19.0
+	await touch_down(hud._pause_circle(screen), 0)
+	await touch_up(hud._pause_circle(screen), 0)
+	await touch_down(pause_button_center("retry"), 0)
+	await touch_up(pause_button_center("retry"), 0)
+	check(game.state == "playing" and game.current_level_index == 1 and game.elapsed < 1.0 and game.hazards.size() == 4, "RESTART ROUND on a paused Round 2 run restarts the Iron Foundry, not Round 1")
+
+	# --- Long Round 2 voice-line subtitles widen the plate instead of clipping ---
+	var long_line := "The Iron Foundry. Valdoria's shields were born here. Now I silence its furnaces."
+	var long_natural: float = hud.font.get_string_size(long_line, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
+	var wide_plate: float = hud.subtitle_width(1600.0, long_line)
+	check(wide_plate > 560.0 and wide_plate >= long_natural + 28.0 and wide_plate <= 920.0, "long Round 2 subtitle widens its plate on a 1600-wide viewport so the full line fits")
+	check(hud.subtitle_width(1280.0, long_line) >= long_natural + 28.0, "long Round 2 subtitle also fits at 1280x720")
+	var short_plate: float = hud.subtitle_width(1600.0, "By arcane fire!")
+	check(is_equal_approx(short_plate, 360.0), "short subtitle keeps the compact 360-px minimum plate")
+	var narrow_plate: float = hud.subtitle_width(420.0, long_line)
+	check(narrow_plate <= 420.0 - 48.0 + 0.01 and narrow_plate < long_natural, "subtitle plate clamps to narrow viewports and relies on font shrinking")
+	game.hud.show_subtitle(long_line, 2.5)
+	game.hud.show_toast("PHASE 2: SOVEREIGN'S COMMAND — SUPPLY DROP")
+	await wait_process(3)
+	check(game.hud.subtitle_text == long_line and game.hud.subtitle_timer > 2.0, "long subtitle is displayed through show_subtitle without truncation")
+	game.return_to_menu()
+	await wait_process(2)
 
 	# Restore backups and clean up.
 	game.audio._save_countdown = -1.0

@@ -25,7 +25,12 @@ const VOICE_LINES := {
 	"boss": {"path": "res://assets/audio/voice/boss.wav", "text": "A stone giant. Then stone will break."},
 	"special": {"path": "res://assets/audio/voice/special.wav", "text": "By arcane fire!"},
 	"victory": {"path": "res://assets/audio/voice/victory.wav", "text": "The city endures. The iron oath holds."},
-	"defeat": {"path": "res://assets/audio/voice/defeat.wav", "text": "This is not the end."}
+	"defeat": {"path": "res://assets/audio/voice/defeat.wav", "text": "This is not the end."},
+	"foundry_opening": {"path": "res://assets/audio/voice/foundry_opening.wav", "text": "The Iron Foundry. Valdoria's shields were born here. Now I silence its furnaces."},
+	"foundry_patrol": {"path": "res://assets/audio/voice/foundry_patrol.wav", "text": "Slag-troopers. The Foundry turns its workers into weapons."},
+	"forge_boss": {"path": "res://assets/audio/voice/forge_boss.wav", "text": "A Forge Sentinel. Then its furnace heart will break."},
+	"sovereign": {"path": "res://assets/audio/voice/sovereign.wav", "text": "A crimson crown over a black coat. I will tear it down."},
+	"foundry_victory": {"path": "res://assets/audio/voice/foundry_victory.wav", "text": "The Foundry is silent. The Rune-Key is ours. The Forbidden Archive awaits."}
 }
 
 const SFX_PATHS := {
@@ -38,7 +43,9 @@ const SFX_PATHS := {
 	"enemy_down": "res://assets/audio/sfx/enemy_down.wav",
 	"boss_down": "res://assets/audio/sfx/boss_down.wav",
 	"victory": "res://assets/audio/sfx/victory.wav",
-	"defeat": "res://assets/audio/sfx/defeat.wav"
+	"defeat": "res://assets/audio/sfx/defeat.wav",
+	"phase": "res://assets/audio/sfx/phase.wav",
+	"supply": "res://assets/audio/sfx/supply.wav"
 }
 
 func _ready() -> void:

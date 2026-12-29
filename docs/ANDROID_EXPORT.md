@@ -40,17 +40,18 @@ $godot = 'C:\path\to\Godot_v4.8-stable_win64_console.exe'
 
 From the editor: Project → Export → **Android Debug** → Export Project. On Linux/macOS, `tools/build_android.sh` wraps the same command; it defaults to preset `Android Debug` and output `build/RiseOfTheIronKing-debug.apk`, overridable with `GODOT_BIN`, `GODOT_ANDROID_PRESET` and `ANDROID_APK_OUT`.
 
-## Built artifact (rebuilt 29 Dec 2026 09:20, guard/special pass)
+## Built artifact (rebuilt 29 Dec 2026 10:36, Round 2 — The Iron Foundry pass)
 
 - File: `build/RiseOfTheIronKing-debug.apk`
-- Size: 54,949,090 bytes (~52.4 MiB)
-- SHA-256: `42D85D438F09915564F0F5FC9A6A22F67FEFA15F1CCF727BF61638721F026391`
+- Size: 55,159,573 bytes (~52.6 MiB)
+- SHA-256: `A70D6E63A68D16C247769396C3E33B5EE4A009A104E70DA5A87527CA78EBDAD4`
 - `aapt2 dump badging`: package `com.fanproject.riseoftheironking`, versionCode `1`, versionName `0.1.0`, minSdk 24, targetSdk 36 (compiled against API 36), label `Rise of the Iron King`, native code `arm64-v8a` `x86_64`
 - `aapt2 dump xmltree … AndroidManifest.xml`: `android:screenOrientation=0` (landscape)
 - `apksigner verify --verbose`: v2 and v3 signature schemes valid, signed with the local debug key (`CN=Android Debug, O=Android, C=US`)
 - Export log: only `No project icon specified` warning, as in earlier builds; `export | Verifying APK... DONE`
+- APK contents include the new `assets/data/level_02.json`, the `phase`/`supply` SFX and the five Round 2 voice WAVs
 
-This is a **debug-signed** APK intended for sideloading and testing, not for store distribution. Earlier builds are superseded: the 28 Dec APK (54,936,802 bytes, SHA-256 `3AC00E8190F8C9C70569D27A50F1B25E63FFEEB1188BA1469FF08A7FC8C79316`) and the 27 Dec APK (54,875,362 bytes, SHA-256 `633F8FAA8B71633F350D3180A510EF076CB59BE0610B0C6F64DEF93449C5191E`).
+This is a **debug-signed** APK intended for sideloading and testing, not for store distribution. Earlier builds are superseded: the first Round 2 build (55,159,573 bytes, SHA-256 `FB3C16F5E5C4EE99B202EEA2B1F65D8A4F5E7743968FE3396957FD866FE13EE9`, same frame before the subtitle-plate fix), the guard/special APK (54,949,090 bytes, `42D85D438F09915564F0F5FC9A6A22F67FEFA15F1CCF727BF61638721F026391`), the 28 Dec APK (54,936,802 bytes, `3AC00E8190F8C9C70569D27A50F1B25E63FFEEB1188BA1469FF08A7FC8C79316`) and the 27 Dec APK (54,875,362 bytes, `633F8FAA8B71633F350D3180A510EF076CB59BE0610B0C6F64DEF93449C5191E`).
 
 ## Install and launch
 
@@ -63,17 +64,22 @@ The activity is `com.fanproject.riseoftheironking/com.godot.game.GodotAppLaunche
 
 ## Emulator verification summary
 
-Performed with `adb install`, `monkey`, `input tap / motionevent / keyevent`, `screencap`, `dumpsys` and `logcat`. Full results and screenshot references are in [`TEST_REPORT.md`](TEST_REPORT.md) section 5 and `screenshots/emulator_*.png` (21 images: 01–02 refreshed and 16–21 new on the 29 Dec build; 03–15 retained from the 28 Dec build):
+Performed with `adb install`, `monkey`, `input tap / motionevent / keyevent`, `screencap`, `dumpsys` and `logcat`. Full results and screenshot references are in [`TEST_REPORT.md`](TEST_REPORT.md) section 5 and `screenshots/emulator_*.png` (25 images: `emulator_01`, `02` and `22`–`25` refreshed/new on the Round 2 build; `03`–`21` retained from the 28 Dec and guard/special 29 Dec builds):
 
-- landscape title screen fills the 20:9 display and shows the updated flight hint (`SPACE JUMP / AIR FLY · F FLY`)
-- rewritten How to Play page fits without clipping, now including the guard/reflect rules (`GUARD ... reflects fire at 60%`, `hold GUARD to reflect fire`); Settings and BACK navigation work by touch (29 Dec page refresh; settings persistence checked on the 28 Dec build)
-- MASTER 40 %, MUSIC 40 % and SCREEN SHAKE OFF persisted across `am force-stop` and relaunch on the 28 Dec build (verified both on screen and in `files/settings.cfg` via `run-as`; unchanged code in the 29 Dec build)
+- **Round 2 title menu (29 Dec Round 2 build):** fresh install at zero progress shows `ROUND 1 · THE FALL OF VALDORIA` and `ROUND 2 · THE IRON FOUNDRY` buttons, `ROUND 1 BEST 0 · ROUND 2 BEST 0 · WINS 0`, the supply-cache hint and the offline note on the 20:9 landscape display
+- **How to Play (Round 2 build):** the refreshed page fits at 20:9 with the new guard rules and the two Round 2/supply lines; BACK returns to the title
+- **ROUND 2 starts from the menu (Round 2 build):** tapping the ROUND 2 button launched The Iron Foundry directly — foundry backdrop, `R2 · THE IRON FOUNDRY | MODE: MYSTIC | SHARDS: 0`, objective `Push into the Iron Foundry`, touch controls, and the full opening subtitle `The Iron Foundry. Valdoria's shields were born here. Now I silence its furnaces.` in the widened plate (this check caught the fixed-560px subtitle clipping, which was fixed and re-verified)
+- **Round 2 wave 1 and vent hazard (Round 2 build):** holding the joystick right triggered `SLAG PATROL` (objective `Clear the enemy patrol`; Iron Trooper, Slag Trooper, Forge Gunner), the subtitle `Slag-troopers. The Foundry turns its workers into weapons.`, a live steam-vent eruption beside the Gunner, enemy fire and combat; further right the hero took minor damage, the ULTIMATE bar rose and the Forge Gunner telegraphed a burst
+- **Round 2 pause (Round 2 build):** the pause circle opened `PAUSED · ROUND 2 · THE IRON FOUNDRY` with RESUME / RESTART ROUND / MAIN MENU
+- landscape title screen fills the 20:9 display and shows the flight hint (`SPACE JUMP / AIR FLY · F FLY`) on the earlier builds
+- rewritten How to Play page fits without clipping, including the guard/reflect rules (`GUARD ... reflects fire at 60%`, `hold GUARD to reflect fire`); Settings and BACK navigation work by touch (guard/special build; settings persistence checked on the 28 Dec build)
+- MASTER 40 %, MUSIC 40 % and SCREEN SHAKE OFF persisted across `am force-stop` and relaunch on the 28 Dec build (verified both on screen and in `files/settings.cfg` via `run-as`; settings code unchanged since)
 - START GAME, touch MODE switch, touch joystick running into wave 1 (`STREET PATROL`, troopers + Gunner), HIT taps in Armor mode chaining to `ROUNDHOUSE KICK` (combo 5, score 318; 28 Dec build)
 - touch pause circle / RESUME, pause-menu MAIN MENU, new run, pause-menu → MAIN MENU
 - Android Back: How to Play → title; Settings → title (app stays alive); playing → paused; paused → resumed (28 Dec build)
-- **touch guard reflection (29 Dec):** holding GUARD shows the HUD `WARD` badge, gold energy bar and ward ring; a Gunner/Drone fire bolt produces the `WARD REFLECT -7` toast, gold deflect rings and two gold bolts flying back — health stays steady while guarding, score rises by 7 from the returned hit, and the ULTIMATE bar charges
-- **touch specials (29 Dec):** from a fresh START GAME, SPEC in each mode plays the new multi-stage animation — Mystic `ARCANE NOVA` (rings, spirit columns, levitating burst), Armor `SEISMIC HAMMERFIST` (golden starburst, ground-plane shock rings, raised leap/slam pose) and Arcane `RIFT KICK` (blue rings, rift streak/slash, blink-kick pose), each spending its mode's energy cost
-- **live-combat special + defeat screen (29 Dec):** Armor SPEC cleared two troopers that had cornered the hero (score 235, shards 20, enemies felled 2); the hero later fell to the remaining Gunner and `THE CITY HAS FALLEN` appeared with the run summary, from which MAIN MENU returned to the title
+- **touch guard reflection (guard/special build):** holding GUARD shows the HUD `WARD` badge, gold energy bar and ward ring; a Gunner/Drone fire bolt produces the `WARD REFLECT -7` toast, gold deflect rings and two gold bolts flying back — health stays steady while guarding, score rises by 7 from the returned hit, and the ULTIMATE bar charges
+- **touch specials (guard/special build):** from a fresh START GAME, SPEC in each mode plays the multi-stage animation — Mystic `ARCANE NOVA` (rings, spirit columns, levitating burst), Armor `SEISMIC HAMMERFIST` (golden starburst, ground-plane shock rings, raised leap/slam pose) and Arcane `RIFT KICK` (blue rings, rift streak/slash, blink-kick pose), each spending its mode's energy cost
+- **live-combat special + defeat screen (guard/special build):** Armor SPEC cleared two troopers that had cornered the hero (score 235, shards 20, enemies felled 2); the hero later fell to the remaining Gunner and `THE CITY HAS FALLEN` appeared with the run summary, from which MAIN MENU returned to the title
 - **touch flight (28 Dec build):** double-tap JUMP (second tap in mid-air) → `FLYING` tag, RISE button with pulsing ring, energy drained, green sigil/thruster VFX; holding RISE climbs; releasing leaves the hero hovering with `FLYING`/`RISE` still shown
 - **touch dive kick (28 Dec build):** HEAVY while flying → `DIVE` tag, `DIVE KICK` callout, button relabelled DIVE, dive pose; landing shows the blast rings and the button returns to JUMP
 - no crashes, ANRs or GDScript errors in `logcat` for the app process; the software GL driver logged `SceneShaderGLES3` program-link warnings (see `TEST_REPORT.md`), while all captured 2D frames rendered correctly

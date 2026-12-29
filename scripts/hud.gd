@@ -99,14 +99,15 @@ func _menu_buttons(screen: Vector2) -> Dictionary:
 	var cx := screen.x * 0.5
 	if menu_page == "main":
 		return {
-			"start": Rect2(cx - 170.0, 292.0, 340.0, 58.0),
-			"howto": Rect2(cx - 170.0, 362.0, 340.0, 48.0),
-			"settings": Rect2(cx - 170.0, 420.0, 340.0, 48.0)
+			"start": Rect2(cx - 235.0, 250.0, 470.0, 54.0),
+			"stage2": Rect2(cx - 235.0, 312.0, 470.0, 54.0),
+			"howto": Rect2(cx - 235.0, 378.0, 470.0, 42.0),
+			"settings": Rect2(cx - 235.0, 428.0, 470.0, 42.0)
 		}
 	if menu_page == "howto":
-		return {"back": Rect2(cx - 120.0, 574.0, 240.0, 48.0)}
+		return {"back": Rect2(cx - 120.0, 582.0, 240.0, 42.0)}
 	return {
-		"back": Rect2(cx - 120.0, 574.0, 240.0, 48.0),
+		"back": Rect2(cx - 120.0, 582.0, 240.0, 42.0),
 		"shake": Rect2(cx + 196.0, 452.0, 92.0, 36.0)
 	}
 
@@ -128,6 +129,12 @@ func _pause_buttons(screen: Vector2) -> Dictionary:
 
 func _end_buttons(screen: Vector2) -> Dictionary:
 	var cx := screen.x * 0.5
+	if game != null and game.state == "victory" and game.has_next_level():
+		return {
+			"next": Rect2(cx - 170.0, 370.0, 340.0, 54.0),
+			"retry": Rect2(cx - 170.0, 434.0, 340.0, 42.0),
+			"menu": Rect2(cx - 170.0, 484.0, 340.0, 40.0)
+		}
 	return {
 		"retry": Rect2(cx - 170.0, 392.0, 340.0, 56.0),
 		"menu": Rect2(cx - 170.0, 462.0, 340.0, 50.0)
@@ -179,19 +186,32 @@ func _draw() -> void:
 		_:
 			_draw_game_hud(screen)
 
-func _draw_button(rect: Rect2, label: String, primary: bool = false, font_size: int = 20) -> void:
+func _draw_button(rect: Rect2, label: String, primary: bool = false, font_size: int = 20, warm: bool = false) -> void:
 	var hot := rect.has_point(get_local_mouse_position())
 	var fill := Color("#2b6a54") if primary else Color("#17333a")
 	var border := Color("#9bf0c0") if primary else Color("#5f9c8b")
+	if warm:
+		fill = Color("#6a2f20") if primary else Color("#3b2019")
+		border = Color("#ffbd76") if primary else Color("#c98858")
 	if hot:
 		fill = fill.lightened(0.10)
-		border = Color("#dcfff0")
+		border = Color("#dcfff0") if not warm else Color("#fff0cf")
 	draw_rect(rect, fill)
 	draw_rect(rect, border, false, 2.0)
-	draw_string(font, Vector2(rect.position.x, rect.position.y + rect.size.y * 0.5 + float(font_size) * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, Color("#f2fbf5"))
+	var use_size := font_size
+	var natural := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, use_size).x
+	if natural > rect.size.x - 28.0 and natural > 0.0:
+		use_size = maxi(9, int(floor(float(font_size) * (rect.size.x - 28.0) / natural)))
+	draw_string(font, Vector2(rect.position.x, rect.position.y + rect.size.y * 0.5 + float(use_size) * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, use_size, Color("#f2fbf5") if not warm else Color("#fff4e2"))
 
 func _draw_centered(y: float, cx: float, text: String, width: float, size: int, color: Color) -> void:
 	draw_string(font, Vector2(cx - width * 0.5, y), text, HORIZONTAL_ALIGNMENT_CENTER, width, size, color)
+
+## Width of the subtitle plate: widens for long voice lines (Round 2 has multi-clause cues)
+## up to the screen margin, and lets _draw_centered_fit shrink the text if the plate is still too narrow.
+func subtitle_width(screen_w: float, text: String) -> float:
+	var natural := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
+	return clampf(natural + 64.0, 360.0, minf(screen_w - 48.0, 920.0))
 
 ## Centered text that shrinks its font size instead of clipping when it is wider than max_width.
 func _draw_centered_fit(y: float, cx: float, text: String, max_width: float, size: int, color: Color) -> void:
@@ -200,6 +220,14 @@ func _draw_centered_fit(y: float, cx: float, text: String, max_width: float, siz
 	if natural > max_width and natural > 0.0:
 		use_size = maxi(8, int(floor(float(size) * max_width / natural)))
 	draw_string(font, Vector2(cx - max_width * 0.5, y), text, HORIZONTAL_ALIGNMENT_CENTER, max_width, use_size, color)
+
+## Left-aligned fitted text: shrinks instead of clipping on narrow logical widths.
+func _draw_string_fit(pos: Vector2, text: String, max_width: float, size: int, color: Color) -> void:
+	var use_size := size
+	var natural := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, use_size).x
+	if natural > max_width and natural > 0.0:
+		use_size = maxi(8, int(floor(float(size) * max_width / natural)))
+	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, max_width, use_size, color)
 
 func _draw_panel(rect: Rect2, fill: Color = Color(0.035, 0.065, 0.075, 0.95), border: Color = Color("#4e7d68")) -> void:
 	draw_rect(rect, fill)
@@ -235,26 +263,54 @@ func _draw_game_hud(screen: Vector2) -> void:
 	var obj_x := screen.x * 0.5 - 190.0
 	draw_rect(Rect2(Vector2(obj_x, 22), Vector2(380, 62)), Color(0.035, 0.055, 0.07, 0.76))
 	draw_rect(Rect2(Vector2(obj_x, 22), Vector2(380, 62)), Color(0.37, 0.55, 0.49, 0.48), false, 1.0)
-	draw_string(font, Vector2(obj_x + 22.0, 48), str(game.objective), HORIZONTAL_ALIGNMENT_LEFT, 336, 15, Color("#f0eadc"))
-	draw_string(font, Vector2(obj_x + 22.0, 69), "MODE: " + player.current_mode() + "   |   SHARDS: " + str(game.shards), HORIZONTAL_ALIGNMENT_LEFT, 336, 12, Color("#8be7b6"))
+	_draw_string_fit(Vector2(obj_x + 22.0, 48), str(game.objective), 336.0, 15, Color("#f0eadc"))
+	var config: Dictionary = game.current_level()
+	var subtitle_line := "R%d  ·  %s  |  MODE: %s  |  SHARDS: %d" % [int(config["round"]), str(config["title"]), player.current_mode(), game.shards]
+	_draw_string_fit(Vector2(obj_x + 22.0, 69), subtitle_line, 336.0, 12, Color("#8be7b6"))
 
 	# Combo and score on the right.
 	draw_rect(Rect2(Vector2(screen.x - 206, 22), Vector2(182, 72)), Color(0.035, 0.055, 0.07, 0.76))
 	draw_string(font, Vector2(screen.x - 188, 50), "COMBO  " + str(game.current_combo), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#f6c66d"))
 	draw_string(font, Vector2(screen.x - 188, 76), "SCORE  " + str(game.score), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3dfdf"))
 
-	# Dedicated boss bar while the Colossus is alive.
+	# Dedicated boss bar for whichever boss is active (Colossus, Forge Sentinel, Crimson Sovereign).
+	var boss_enemy = null
 	for enemy in game.enemies:
 		if is_instance_valid(enemy) and enemy.boss_mode:
-			var bar_x := screen.x * 0.5 - 245.0
-			draw_string(font, Vector2(bar_x, 119), "RUIN COLOSSUS", HORIZONTAL_ALIGNMENT_CENTER, 490, 15, Color("#ead7ff"))
-			_draw_bar(Vector2(bar_x, 128), Vector2(490, 12), float(enemy.health) / float(enemy.max_health), Color("#a76cff"))
+			boss_enemy = enemy
 			break
+	if boss_enemy != null:
+		var bar_x := screen.x * 0.5 - 245.0
+		var bar_w := 490.0
+		var bar_color: Color = boss_enemy.boss_bar_color()
+		var boss_title: String = boss_enemy.hud_title()
+		_draw_centered_fit(119.0, screen.x * 0.5, boss_title, 490.0, 15, bar_color.lightened(0.55))
+		_draw_bar(Vector2(bar_x, 128), Vector2(bar_w, 12), float(boss_enemy.health) / float(boss_enemy.max_health), bar_color)
+		for threshold in boss_enemy.phase_thresholds():
+			var tx := bar_x + bar_w * float(threshold)
+			draw_line(Vector2(tx, 125.0), Vector2(tx, 143.0), Color(0.04, 0.05, 0.06, 0.95), 2.5)
+		draw_rect(Rect2(Vector2(bar_x, 128), Vector2(bar_w, 12)), Color(0.95, 0.90, 0.84, 0.35), false, 1.0)
+		# Mark the reward for surviving a phase right under the bar.
+		var boss_total_phases: int = boss_enemy.phase_thresholds().size() + 1
+		if int(boss_enemy.phase) < boss_total_phases:
+			_draw_centered_fit(154.0, screen.x * 0.5, "SURVIVE A PHASE  ·  SUPPLY CACHE: HP + ENERGY", 490.0, 10, Color(0.86, 0.94, 0.88, 0.72))
 
 	if toast_timer > 0.0:
 		var alpha := minf(1.0, toast_timer * 1.8)
-		draw_rect(Rect2(Vector2(screen.x * 0.5 - 170.0, 158), Vector2(340, 42)), Color(0.04, 0.08, 0.08, 0.82 * alpha))
-		_draw_centered(186.0, screen.x * 0.5, toast_text, 320.0, 18, Color(0.79, 1.0, 0.87, alpha))
+		var toast_w := clampf(font.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 72.0, 360.0, 680.0)
+		draw_rect(Rect2(Vector2(screen.x * 0.5 - toast_w * 0.5, 164.0), Vector2(toast_w, 42.0)), Color(0.04, 0.08, 0.08, 0.84 * alpha))
+		_draw_centered_fit(192.0, screen.x * 0.5, toast_text, toast_w - 28.0, 18, Color(0.79, 1.0, 0.87, alpha))
+	elif not game.pickups.is_empty():
+		# Persistent reminder while a phase-survival supply cache is on the floor.
+		var soonest := 99.0
+		for pickup in game.pickups:
+			soonest = minf(soonest, float(pickup.get("ttl", 0.0)))
+		var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.008)
+		var hint_w := 456.0
+		var hint_rect := Rect2(Vector2(screen.x * 0.5 - hint_w * 0.5, 166.0), Vector2(hint_w, 32.0))
+		draw_rect(hint_rect, Color(0.04, 0.10, 0.10, 0.82))
+		draw_rect(hint_rect, Color(0.48, 0.95, 0.74, 0.55 * pulse), false, 1.5)
+		_draw_centered_fit(188.0, screen.x * 0.5, "SUPPLY CACHE DROP  ·  MOVE CLOSE TO COLLECT HP + ENERGY  ·  %ds" % int(ceil(maxf(0.0, soonest))), hint_w - 22.0, 13, Color(0.82, 1.0, 0.90, 0.95))
 
 	# Pause affordance (drawn as two bars so it does not depend on glyph coverage).
 	var pause_c := _pause_circle(screen)
@@ -272,8 +328,9 @@ func _draw_game_hud(screen: Vector2) -> void:
 
 	if subtitle_timer > 0.0:
 		var alpha := minf(1.0, subtitle_timer * 1.5)
-		draw_rect(Rect2(Vector2(screen.x * 0.5 - 280.0, screen.y - 96.0), Vector2(560, 44)), Color(0.015, 0.02, 0.025, 0.78 * alpha))
-		_draw_centered(screen.y - 67.0, screen.x * 0.5, subtitle_text, 540.0, 18, Color(0.95, 0.96, 0.90, alpha))
+		var sub_w := subtitle_width(screen.x, subtitle_text)
+		draw_rect(Rect2(Vector2(screen.x * 0.5 - sub_w * 0.5, screen.y - 96.0), Vector2(sub_w, 44)), Color(0.015, 0.02, 0.025, 0.78 * alpha))
+		_draw_centered_fit(screen.y - 67.0, screen.x * 0.5, subtitle_text, sub_w - 28.0, 18, Color(0.95, 0.96, 0.90, alpha))
 
 	if show_mobile_controls:
 		_draw_mobile_controls(screen)
@@ -339,39 +396,43 @@ func _draw_menu(screen: Vector2) -> void:
 	_draw_panel(panel)
 	var buttons := _menu_buttons(screen)
 	if menu_page == "main":
-		_draw_centered(132.0, cx, "RISE OF THE IRON KING", 700.0, 42, Color("#e9f2eb"))
-		_draw_centered(170.0, cx, "THE FALL OF VALDORIA", 600.0, 18, Color("#8fe3b5"))
-		draw_line(Vector2(cx - 320.0, 190.0), Vector2(cx + 320.0, 190.0), Color(0.45, 0.70, 0.59, 0.45), 1.0)
-		_draw_centered(226.0, cx, "A kingdom under siege. One iron will stands between", 660.0, 17, Color("#d4dfd9"))
-		_draw_centered(250.0, cx, "the city and the darkness beyond its walls.", 660.0, 17, Color("#d4dfd9"))
-		_draw_button(buttons["start"], "START GAME", true, 23)
-		_draw_button(buttons["howto"], "HOW TO PLAY", false, 18)
-		_draw_button(buttons["settings"], "SETTINGS", false, 18)
-		_draw_centered(506.0, cx, str(game.progress_summary()), 690.0, 13, Color("#f1c875"))
-		_draw_centered(544.0, cx, "A/D MOVE  ·  SPACE JUMP / AIR FLY  ·  F FLY  ·  J LIGHT  ·  K HEAVY  ·  L DASH  ·  I GUARD  ·  U SPECIAL  ·  Q MODE  ·  O ULTIMATE", 736.0, 10, Color("#a9bdb4"))
-		_draw_centered(578.0, cx, "Touch devices: left joystick + right action buttons", 690.0, 12, Color("#a9bdb4"))
-		_draw_centered(616.0, cx, "ORIGINAL GAME  ·  NOT AFFILIATED WITH MARVEL  ·  OFFLINE FAN PROTOTYPE", 700.0, 10, Color("#6f8981"))
+		_draw_centered(106.0, cx, "RISE OF THE IRON KING", 700.0, 42, Color("#e9f2eb"))
+		_draw_centered(138.0, cx, "VALDORIA  ·  THE IRON FOUNDRY", 640.0, 17, Color("#8fe3b5"))
+		draw_line(Vector2(cx - 320.0, 156.0), Vector2(cx + 320.0, 156.0), Color(0.45, 0.70, 0.59, 0.45), 1.0)
+		_draw_centered_fit(186.0, cx, "Valdoria's shields were forged in the Iron Foundry — now its furnaces arm a crimson tyrant.", 680.0, 15, Color("#d4dfd9"))
+		_draw_centered_fit(210.0, cx, "Two rounds. One iron oath. Break the Ruin Colossus and cast down the Crimson Sovereign.", 680.0, 15, Color("#d4dfd9"))
+		_draw_button(buttons["start"], "ROUND 1  ·  THE FALL OF VALDORIA", true, 20)
+		_draw_button(buttons["stage2"], "ROUND 2  ·  THE IRON FOUNDRY", true, 20, true)
+		_draw_button(buttons["howto"], "HOW TO PLAY", false, 17)
+		_draw_button(buttons["settings"], "SETTINGS", false, 17)
+		_draw_centered_fit(500.0, cx, str(game.progress_summary()), 710.0, 13, Color("#f1c875"))
+		_draw_centered_fit(530.0, cx, "A/D MOVE  ·  SPACE JUMP / AIR FLY  ·  F FLY  ·  J LIGHT  ·  K HEAVY  ·  L DASH  ·  I GUARD  ·  U SPECIAL  ·  Q MODE  ·  O ULTIMATE", 736.0, 10, Color("#a9bdb4"))
+		_draw_centered_fit(552.0, cx, "Survive a boss phase and a SUPPLY CACHE drops: move close to restore HP and ENERGY.", 710.0, 11, Color("#9dd8c3"))
+		_draw_centered_fit(578.0, cx, "Touch devices: left joystick + right action buttons  ·  Both rounds are playable offline", 710.0, 11, Color("#a9bdb4"))
+		_draw_centered(614.0, cx, "ORIGINAL GAME  ·  NOT AFFILIATED WITH MARVEL  ·  OFFLINE FAN PROTOTYPE", 700.0, 10, Color("#6f8981"))
 	elif menu_page == "howto":
-		_draw_centered(122.0, cx, "HOW TO PLAY", 640.0, 32, Color("#e9f2eb"))
-		draw_line(Vector2(cx - 300.0, 142.0), Vector2(cx + 300.0, 142.0), Color(0.45, 0.70, 0.59, 0.45), 1.0)
-		_draw_centered_fit(170.0, cx, "MOVE  A/D or arrows · JUMP  Space · DASH  L · GUARD  hold I · MODE  Q · PAUSE  Esc", 720.0, 12, Color("#d4dfd9"))
-		_draw_centered_fit(194.0, cx, "FLIGHT  press JUMP again in mid-air or F; hold Space / W to rise, S to sink. Land, F or empty energy ends flight.", 720.0, 12, Color("#8fe3b5"))
-		_draw_centered_fit(218.0, cx, "ATTACKS  J light combo (tap repeatedly) · K heavy / launcher / dive kick · U special · O ultimate · Q switch mode", 720.0, 13, Color("#d4dfd9"))
-		_draw_centered_fit(242.0, cx, "Touch  Joystick moves · tap JUMP twice to fly, hold JUMP to rise · HEAVY in air dives · hold GUARD to reflect fire · HIT, SPEC, ULT, DASH, MODE", 720.0, 11, Color("#9db8ae"))
+		_draw_centered(112.0, cx, "HOW TO PLAY", 640.0, 32, Color("#e9f2eb"))
+		draw_line(Vector2(cx - 300.0, 130.0), Vector2(cx + 300.0, 130.0), Color(0.45, 0.70, 0.59, 0.45), 1.0)
+		_draw_centered_fit(158.0, cx, "MOVE  A/D or arrows · JUMP  Space · DASH  L · GUARD  hold I · MODE  Q · PAUSE  Esc", 720.0, 12, Color("#d4dfd9"))
+		_draw_centered_fit(181.0, cx, "FLIGHT  press JUMP again in mid-air or F; hold Space / W to rise, S to sink. Land, F or empty energy ends flight.", 720.0, 12, Color("#8fe3b5"))
+		_draw_centered_fit(204.0, cx, "ATTACKS  J light combo (tap repeatedly) · K heavy / launcher / dive kick · U special · O ultimate · Q switch mode", 720.0, 12, Color("#d4dfd9"))
+		_draw_centered_fit(227.0, cx, "Touch  Joystick moves · tap JUMP twice to fly, hold JUMP to rise · HEAVY in air dives · hold GUARD to reflect fire · HIT, SPEC, ULT, DASH, MODE", 720.0, 11, Color("#9db8ae"))
 		var modes := [
 			{"name": "MYSTIC", "color": Color("#8be7b6"), "line1": "SPIRIT MONK: Spirit Jab · Spirit Kick · Soul Palm, Dragon Kick, Arcane Nova, Arc Beam, Celestial Cataclysm.", "line2": "Guard: absorbs 50%, reflects fire at 60%. Flight: spirit thrusters; ranged Spirit Pulse in air."},
 			{"name": "ARMOR", "color": Color("#f4c06c"), "line1": "IRON BRUISER: 5-hit chain — Iron Jab · Gauntlet Cross · Roundhouse Kick · Axe Kick · Meteor Fist.", "line2": "Rising Titan Kick after 2 hits · Seismic Hammerfist · Titan Breaker · Guard absorbs 80%, reflects fire."},
 			{"name": "ARCANE", "color": Color("#7fd6ff"), "line1": "RIFT SKIRMISHER: 4-hit chain — Rift Jab · Slip Kick · Phase Kick · Arcane Breaker · Dash + HIT: Phase Strike.", "line2": "Cyclone Kick after 2 hits · Rift Kick · Rift Tempest · Guard absorbs 50%, reflects fire · Rift thrusters."}
 		]
-		var y := 288.0
+		var y := 272.0
 		for m in modes:
 			draw_rect(Rect2(cx - 346.0, y - 26.0, 4.0, 56.0), m["color"])
 			draw_string(font, Vector2(cx - 330.0, y - 5.0), str(m["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, m["color"])
 			draw_string(font, Vector2(cx - 330.0, y + 15.0), str(m["line1"]), HORIZONTAL_ALIGNMENT_LEFT, 700.0, 12, Color("#d4dfd9"))
 			draw_string(font, Vector2(cx - 330.0, y + 34.0), str(m["line2"]), HORIZONTAL_ALIGNMENT_LEFT, 700.0, 12, Color("#a9bdb4"))
 			y += 84.0
-		_draw_centered_fit(524.0, cx, "ULTIMATES (100 charge)  MYSTIC: CELESTIAL CATACLYSM  ·  ARMOR: TITAN BREAKER  ·  ARCANE: RIFT TEMPEST", 720.0, 12, Color("#f1c875"))
-		_draw_centered_fit(544.0, cx, "GUARD blocks melee and reflects fire bolts at 60% damage (5 energy per block). Flight and specials drain ENERGY; it regenerates on the ground.", 720.0, 11, Color("#a9bdb4"))
+		_draw_centered_fit(502.0, cx, "ULTIMATES (100 charge)  MYSTIC: CELESTIAL CATACLYSM  ·  ARMOR: TITAN BREAKER  ·  ARCANE: RIFT TEMPEST", 720.0, 12, Color("#f1c875"))
+		_draw_centered_fit(522.0, cx, "GUARD blocks melee and reflects fire bolts at 60% damage (5 energy per block). Flight and specials drain ENERGY; it regenerates on the ground.", 720.0, 11, Color("#a9bdb4"))
+		_draw_centered_fit(542.0, cx, "ROUND 2  The Iron Foundry adds steam-vent hazards, foundry troops, the Forge Sentinel and The Crimson Sovereign.", 720.0, 11, Color("#ffbf82"))
+		_draw_centered_fit(561.0, cx, "Survive a boss phase for a SUPPLY CACHE: collect it to restore HP and ENERGY. Both rounds are on the title menu.", 720.0, 11, Color("#ffbf82"))
 		_draw_button(buttons["back"], "BACK", false, 18)
 	else:
 		_draw_centered(118.0, cx, "SETTINGS", 640.0, 32, Color("#e9f2eb"))
@@ -401,37 +462,54 @@ func _draw_menu(screen: Vector2) -> void:
 		draw_rect(toggle_rect, Color("#285e4a") if shake_on else Color("#202c31"))
 		draw_rect(toggle_rect, Color("#91e5b1") if shake_on else Color("#4b6268"), false, 2.0)
 		draw_string(font, Vector2(toggle_rect.position.x, toggle_rect.position.y + 24.0), "ON" if shake_on else "OFF", HORIZONTAL_ALIGNMENT_CENTER, toggle_rect.size.x, 15, Color("#eff6ef"))
-		_draw_centered(540.0, cx, "Audio changes apply immediately and are saved on this device.", 680.0, 12, Color("#9db8ae"))
+		_draw_centered_fit(536.0, cx, "Audio changes apply immediately and are saved on this device.", 680.0, 12, Color("#9db8ae"))
 		_draw_button(buttons["back"], "BACK", false, 18)
 
 func _draw_pause(screen: Vector2) -> void:
 	var cx := screen.x * 0.5
 	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.01, 0.02, 0.03, 0.72))
-	_draw_panel(Rect2(cx - 250.0, 150.0, 500.0, 420.0), Color("#17272d"), Color("#75a88c"))
-	_draw_centered(212.0, cx, "PAUSED", 440.0, 34, Color("#f0f4ef"))
+	_draw_panel(Rect2(cx - 250.0, 140.0, 500.0, 430.0), Color("#17272d"), Color("#75a88c"))
+	_draw_centered(198.0, cx, "PAUSED", 440.0, 32, Color("#f0f4ef"))
+	var config: Dictionary = game.current_level()
+	_draw_centered_fit(230.0, cx, "ROUND %d  ·  %s" % [int(config["round"]), str(config["title"])], 440.0, 13, Color("#ffbf82") if int(config["round"]) == 2 else Color("#8fe3b5"))
 	var buttons := _pause_buttons(screen)
 	_draw_button(buttons["resume"], "RESUME", true, 21)
-	_draw_button(buttons["retry"], "RESTART LEVEL", false, 19)
+	_draw_button(buttons["retry"], "RESTART ROUND", false, 19)
 	_draw_button(buttons["menu"], "MAIN MENU", false, 19)
-	_draw_centered(494.0, cx, "ESC / Back resumes  ·  R restarts  ·  M returns to title", 470.0, 12, Color("#8fa9a0"))
+	_draw_centered_fit(496.0, cx, "ESC / Back resumes  ·  R restarts  ·  M returns to title", 460.0, 12, Color("#8fa9a0"))
 
 func _draw_end_screen(screen: Vector2, won: bool) -> void:
 	var cx := screen.x * 0.5
 	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.01, 0.02, 0.03, 0.78))
 	_draw_panel(Rect2(cx - 310.0, 130.0, 620.0, 470.0), Color("#17272d"), Color("#75a88c"))
-	var heading := "VALDORIA ENDURES" if won else "THE CITY HAS FALLEN"
-	var detail := "The evacuation beacon is secure. The Iron Regent remains." if won else "The Iron Regent has been overwhelmed. Rise again."
-	_draw_centered(202.0, cx, heading, 560.0, 32, Color("#e8f2eb"))
-	_draw_centered(242.0, cx, detail, 560.0, 16, Color("#c4d5cc"))
-	draw_line(Vector2(cx - 250.0, 266.0), Vector2(cx + 250.0, 266.0), Color(0.45, 0.70, 0.59, 0.4), 1.0)
+	var config: Dictionary = game.current_level()
+	var round_two := int(config["round"]) == 2
+	var accent := Color("#ffbf82") if round_two else Color("#8fe3b5")
+	_draw_centered_fit(164.0, cx, "ROUND %d  ·  %s" % [int(config["round"]), str(config["title"])], 520.0, 13, accent)
+	var heading := str(config["victory_heading"]) if won else str(config["defeat_heading"])
+	var detail := str(config["victory_detail"]) if won else str(config["defeat_detail"])
+	_draw_centered_fit(202.0, cx, heading, 552.0, 31, Color("#e8f2eb"))
+	_draw_centered_fit(240.0, cx, detail, 552.0, 15, Color("#c4d5cc"))
+	draw_line(Vector2(cx - 250.0, 262.0), Vector2(cx + 250.0, 262.0), Color(0.45, 0.70, 0.59, 0.4), 1.0)
 	var minutes := int(game.elapsed) / 60
 	var seconds := int(game.elapsed) % 60
-	_draw_centered(304.0, cx, "SCORE  %d      SHARDS  %d      BEST COMBO  %d" % [game.score, game.shards, game.highest_combo], 560.0, 17, Color("#f1c875"))
-	_draw_centered(334.0, cx, "TIME  %02d:%02d      ENEMIES FELLED  %d" % [minutes, seconds, game.defeated_count], 560.0, 14, Color("#a9bdb4"))
+	_draw_centered_fit(298.0, cx, "SCORE  %d      SHARDS  %d      BEST COMBO  %d" % [game.score, game.shards, game.highest_combo], 540.0, 17, Color("#f1c875"))
+	_draw_centered_fit(326.0, cx, "TIME  %02d:%02d      ENEMIES FELLED  %d" % [minutes, seconds, game.defeated_count], 540.0, 14, Color("#a9bdb4"))
+	if int(game.phase_supplies_dropped) > 0:
+		_draw_centered_fit(350.0, cx, "PHASE SUPPLIES  %d/%d collected  ·  +%d HP  ·  +%d ENERGY" % [int(game.phase_supplies_collected), int(game.phase_supplies_dropped), int(game.supply_hp_restored), int(round(float(game.supply_energy_restored)))], 552.0, 12, Color("#8fe8cf"))
+	var note := str(config.get("victory_note", ""))
+	if won and note != "":
+		_draw_centered_fit(374.0, cx, note, 552.0, 12, accent)
 	var buttons := _end_buttons(screen)
-	_draw_button(buttons["retry"], "PLAY AGAIN", true, 21)
-	_draw_button(buttons["menu"], "MAIN MENU", false, 18)
-	_draw_centered(548.0, cx, "ENTER plays again", 500.0, 12, Color("#8fa9a0"))
+	if buttons.has("next"):
+		_draw_button(buttons["next"], "NEXT  ·  ROUND 2  —  THE IRON FOUNDRY", true, 19, true)
+		_draw_button(buttons["retry"], "REPLAY ROUND 1", false, 16)
+		_draw_button(buttons["menu"], "MAIN MENU", false, 15)
+		_draw_centered(548.0, cx, "ENTER starts Round 2  ·  the Iron Foundry awaits", 500.0, 12, Color("#8fa9a0"))
+	else:
+		_draw_button(buttons["retry"], "PLAY AGAIN" if won else "RETRY ROUND", true, 21)
+		_draw_button(buttons["menu"], "MAIN MENU", false, 18)
+		_draw_centered(548.0, cx, "ENTER plays again", 500.0, 12, Color("#8fa9a0"))
 
 # ---------------------------------------------------------------------------
 # Input
@@ -564,10 +642,13 @@ func _handle_menu_press(point: Vector2, _finger: int) -> void:
 			return
 	if menu_page == "main":
 		var start_rect: Rect2 = buttons["start"]
+		var stage2_rect: Rect2 = buttons["stage2"]
 		var howto_rect: Rect2 = buttons["howto"]
 		var settings_rect: Rect2 = buttons["settings"]
 		if start_rect.has_point(point):
 			ui_command.emit("start")
+		elif stage2_rect.has_point(point):
+			ui_command.emit("stage2")
 		elif howto_rect.has_point(point):
 			menu_page = "howto"
 			queue_redraw()

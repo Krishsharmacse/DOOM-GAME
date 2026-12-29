@@ -16,13 +16,13 @@
 - Switch combat mode: `Q` or `Tab`
 - Ultimate: `O` (needs a full 100-point meter and 20 energy)
 - Pause / resume: `Esc` or `P`
-- Restart level while paused: `R`
+- Restart the current round while paused: `R`
 - Return to title while paused: `M`
-- Title screens: `Enter` starts the game on the main page; on **How to Play** or **Settings** it returns to the title. `Enter` on the victory or defeat screen plays again.
+- Title screens: `Enter` starts **Round 1** on the main page; on **How to Play** or **Settings** it returns to the title. On the Round 1 victory screen `Enter` starts **Round 2** (`NEXT`); on the Round 2 victory screen or any defeat screen `Enter` plays the current round again. Both rounds can also be started directly from the title menu buttons.
 
 ## Mouse
 
-- Click the buttons on the title, pause, victory and defeat screens.
+- Click the buttons on the title (`ROUND 1 · THE FALL OF VALDORIA`, `ROUND 2 · THE IRON FOUNDRY`, `HOW TO PLAY`, `SETTINGS`), pause, victory (`NEXT · ROUND 2`, `REPLAY ROUND 1`/`PLAY AGAIN`, `MAIN MENU`) and defeat screens.
 - In **Settings**, click or drag the MASTER VOLUME, MUSIC, SOUND EFFECTS and VOICE & DIALOGUE sliders; click the SCREEN SHAKE toggle.
 - Click the round pause icon at the top-right during play.
 
@@ -103,7 +103,7 @@ Light chains advance when `J` / HIT is pressed again within 0.9 s of the previou
 - Guarding spends 5 energy per blocked hit; at zero energy the guard fails (no reduction, no reflection). Fire bolts returned by the ward deal 60 % of the original damage (minimum 1) and charge +5 ultimate on impact. See [Guard ward and reflection](#guard-ward-and-reflection).
 - A special sets a 0.45 s attack cooldown and a 0.25 s attack timer, raised by the cast to 0.28 s (Arcane Nova), 0.30 s (Seismic Hammerfist) or 0.26 s (Rift Kick); a further special request with enough energy can restart/override a special animation while it is playing. Every special and ultimate has a move callout banner (for example `METEOR FIST`, `RIFT KICK`, `SEISMIC HAMMERFIST`, `TITAN BREAKER`) and a matching animation and VFX pass.
 
-## Enemy quick reference (Level 1)
+## Enemy quick reference — Round 1: The Fall of Valdoria
 
 | Enemy | Notes |
 |---|---|
@@ -114,4 +114,27 @@ Light chains advance when `J` / HIT is pressed again within 0.9 s of the previou
 | Bulwark | 160 HP heavy shield unit; frontal hits are reduced to 75 % unless it is staggered/recovering. |
 | Obsidian Guard | 112 HP fast elite melee trooper; only 35 % of damage gets through from the front unless it is winding up for an attack; full damage from behind or during its wind-up. |
 | Iron Sentinel | 300 HP charger; 35 % damage from the front, 125 % from behind, full damage and no armour while recovering after a charge or when staggered. Telegraphed lance charge or close-range slam. |
-| Ruin Colossus | 540 HP boss; below 45 % health it enters phase 2 (speed 65 → 84, shorter attack cooldown, extra shockwave bolts and fire, +6 / +12 damage, takes 90 % damage). |
+| Ruin Colossus | 540 HP boss; below 45 % health it enters phase 2 (speed 65 → 84, shorter attack cooldown, extra shockwave bolts and fire, +6 / +12 damage, takes 90 % damage). Surviving phase 2 drops a Supply Cache (+25 HP, +35 energy). |
+
+## Round 2: The Iron Foundry — hazards, enemies, bosses and supplies
+
+### Steam-vent hazards
+Four floor vents sit at world x = 860, 1540, 2180 and 4380. Each cycles **idle 3.3 s → warning 0.95 s → eruption 0.55 s**. A hero standing on the floor within 52 px of a vent when it erupts takes **12 damage** (at most once per eruption); being airborne (y ≤ 470) avoids the blast. Vents telegraph with a glowing grate, arc and rising sparks before the flame column appears.
+
+### Foundry enemies and bosses
+
+| Enemy | Notes |
+|---|---|
+| Slag Trooper | 68 HP melee walker (12 dmg, 102 speed); molten-cracked trooper variant with 13 shard reward. |
+| Forge Gunner | 100 HP rifleman (12 dmg, 78 speed); telegraphed three-round burst like the Gunner, 17 shard reward. |
+| Magma Reaver | 140 HP airborne flyer (14 dmg, 158 speed); aims at the hero's height and fires a telegraphed three-way spread, 24 shard reward. |
+| Crimson Guard | 105 HP fast elite (13 dmg, 114 speed); 35 % damage from the front unless winding up, full from behind/during wind-up. Summoned by The Crimson Sovereign; dismissed when the Sovereign falls. 16 shard reward. |
+| Forge Sentinel (mid-boss) | **640 HP.** Phases: **Cold Furnace** (100–66 %), **Overpressure** (≤ 66 %), **Meltdown** (≤ 30 %); speed 74 / 86 / 98 and cooldown 1.7 / 1.5 / 1.3 s. Cycles three attacks: **jet charge** (telegraphed lane; 28 dmg on contact), **missile volley** (5 homing-angle bolts, 7 in Meltdown, 16 dmg each, reflectable) and **ground laser sweep** (telegraphed beam, 22 dmg, reach 450 / 505 / 560 px). Phase changes: +28 HP / +40 energy cache at Overpressure, +32 HP / +45 energy cache at Meltdown; 110 shard reward. |
+| The Crimson Sovereign (final boss) | **860 HP.** Phases: **Crimson Court** (100–70 %), **Sovereign's Command** (≤ 70 %), **Final Decree** (≤ 36 %); speed 92 / 110 / 128 and cooldown 1.55 / 1.3 / 1.05 s. Cycles **fan volley** (5 bolts, 7 from phase 2; 16 dmg each, reflectable), **cog beam** (28 dmg, reach 500 / 545 / 590 px) and **jet rush** (30 dmg on contact, 760 / 815 / 870 speed). Entering phase 2 summons **two Crimson Guards**, entering phase 3 summons **one more** (three total). Phase changes: +30 HP / +45 energy cache at Sovereign's Command, +35 HP / +55 energy cache at Final Decree; 160 shard reward. Defeating the Sovereign dismisses all summoned guards and fizzles remaining enemy bolts. |
+
+### Supply Caches (phase-survival HP + energy supplements)
+
+- **When:** every time the hero survives a boss into its next phase — Colossus phase 2, Forge Sentinel phases 2 and 3, Crimson Sovereign phases 2 and 3. The cache spawns 125 px in front of (facing side of) the hero, clamped to the arena.
+- **How to collect:** after a 0.35 s grace period the crate is pulled toward the hero's chest when within 210 px (470 px/s) and collected at 46 px. It expires after 18 s. Collection is automatic on contact — no button needed.
+- **Effect:** restores the cache's HP (clamped to 100) and energy (clamped to 100) through `heal()` / `restore_energy()`. The toast reads `SUPPLY CACHE · +N HP +N ENERGY` and lists only the stats actually restored; if both are already full it reads `SUPPLY CACHE · HP & ENERGY FULL`. A green/blue burst plays, a chime sounds, and the victory/defeat summary shows `PHASE SUPPLIES x/y collected · +HP · +ENERGY`.
+- **HUD cues:** the dedicated boss bar shows phase-threshold ticks and `SURVIVE A PHASE · SUPPLY CACHE: HP + ENERGY` until the final phase; while a cache is on the floor and no toast is showing, a hint bar reads `SUPPLY CACHE DROP · MOVE CLOSE TO COLLECT HP + ENERGY · Ns`.
