@@ -1,6 +1,6 @@
 # Known limitations / follow-up work
 
-Last reviewed: 29 Dec 2026 (after the Round 2 + app icon passes: Round 2 — The Iron Foundry, Forge Sentinel and The Crimson Sovereign bosses, steam-vent hazards, phase-survival Supply Caches, and the supplied king-artwork app icon; previously the guard/special pass and 28 Dec feature pass).
+Last reviewed: 29 Dec 2026 (after the Round 2 + app icon passes: Round 2 — The Iron Foundry, Forge Sentinel and The Crimson Sovereign bosses, steam-vent hazards, phase-survival Supply Caches, and the supplied **Crimson Iron King Emblem** app icon; previously the guard/special pass and 28 Dec feature pass).
 
 ## Scope
 
@@ -26,8 +26,8 @@ Last reviewed: 29 Dec 2026 (after the Round 2 + app icon passes: Round 2 — The
 - **Emulator frame rate** is only a few simulated frames per second with SwiftShader, so real-time feel, combo timing, input latency and the difficulty of the new bosses could not be judged there. Startup time on the emulator is slow (roughly 20–30 s from launch to rendered title) and was not profiled on real hardware.
 - **Boss balance is untuned by human play.** Forge Sentinel (640 HP) and The Crimson Sovereign (860 HP) thresholds, damage, speeds and cache amounts are asserted by tests and chosen from the Round 1 Colossus values; they have not been balanced against a real player's clear time or damage taken.
 - **Crimson Sovereign summons** are only ever two Guards (phase 2) + one more (phase 3), capped at three; they do not respawn if killed before the next phase. This is intentional but was not tuned against a human player.
-- **Only a debug-signed APK was built.** No release-signed APK, store packaging, adaptive-icon monochrome layer (themed icons), or performance/memory profiling was done. The APK is large (~56.6 MiB) because it bundles both `arm64-v8a` and `x86_64` templates and also packs the app icon resources.
-- **App icon provenance and appearance limits.** The app icon uses artwork supplied by the project owner (not drawn in code like the in-game art); its licence/provenance should be confirmed before public distribution, see `ASSET_CREDITS.md`. The icon was checked in the Android App info page, launch splash and APK resources on the emulator only (not on a physical device or third-party launchers), and the desktop window icon was not separately screenshotted.
+- **Only a debug-signed APK was built.** No release-signed APK, store packaging, adaptive-icon monochrome layer (themed icons), or performance/memory profiling was done. The APK is large (~57.1 MiB) because it bundles both `arm64-v8a` and `x86_64` templates and also packs the app icon resources.
+- **App icon provenance and appearance limits.** The app icon uses artwork supplied by the project owner (not drawn in code like the in-game art); its licence/provenance should be confirmed before public distribution, see `ASSET_CREDITS.md`. The final Crimson Iron King Emblem icon was checked in the Android App info page, launch splash and APK resources on the emulator only (not on a physical device or third-party launchers; a themed/monochrome icon is not supplied), and the desktop window icon was not separately screenshotted.
 - **Touch overlay** is enabled automatically on mobile; on desktop it only shows with `--touch-ui`. Layouts were checked at 1280×720 (16:9) and 2400×1080 (20:9); other aspect ratios and tablets were not tested.
 - **No internet blueprint/template was retrieved.** No third-party blueprint, template, sprite or code was imported in any pass.
 - **Headless UI test quirk.** Under `stretch/aspect="expand"`, headless Godot reports a 1280×1280 logical viewport; the test adapts to the live viewport size instead of hard-coding 720 height.
