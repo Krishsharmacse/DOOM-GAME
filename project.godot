@@ -6,6 +6,7 @@ config_version=5
 config/name="Rise of the Iron King"
 config/description="An original offline 2D armored-sorcerer action game."
 run/main_scene="res://scenes/main.tscn"
+config/icon="res://icon.png"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/quit_on_go_back=false
 

@@ -41,6 +41,44 @@ else:
             fail(f"Scene resource does not exist: {path}")
     ok("main scene resource paths resolve")
 
+# App icon: project icon (window/editor) and Android launcher icon assets.
+def png_size(path: Path) -> tuple[int, int] | None:
+    data = path.read_bytes()[:24]
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+project_text = project.read_text(encoding="utf-8") if project.is_file() else ""
+icon_match = re.search(r'^config/icon="res://([^"]+)"', project_text, re.M)
+if not icon_match:
+    fail("project.godot does not declare application/config/icon")
+else:
+    icon_path = ROOT / icon_match.group(1)
+    icon_size = png_size(icon_path) if icon_path.is_file() else None
+    if icon_size is None or icon_size[0] != icon_size[1]:
+        fail(f"Project icon is missing or not a square PNG: {icon_match.group(1)}")
+    else:
+        ok(f"project icon configured and square: {icon_match.group(1)} ({icon_size[0]}x{icon_size[1]})")
+
+launcher_icons = {
+    "assets/icon/launcher_192.png": (192, 192),
+    "assets/icon/adaptive_foreground_432.png": (432, 432),
+    "assets/icon/adaptive_background_432.png": (432, 432),
+}
+presets_text = (ROOT / "export_presets.cfg").read_text(encoding="utf-8") if (ROOT / "export_presets.cfg").is_file() else ""
+launcher_ok = True
+for rel, expected in launcher_icons.items():
+    p = ROOT / rel
+    size = png_size(p) if p.is_file() else None
+    if size != expected:
+        fail(f"Launcher icon missing or wrong size: {rel} (expected {expected[0]}x{expected[1]}, got {size})")
+        launcher_ok = False
+    if f'"res://{rel}"' not in presets_text:
+        fail(f"export_presets.cfg does not reference res://{rel}")
+        launcher_ok = False
+if launcher_ok:
+    ok("Android launcher icon assets present, correctly sized and referenced in export presets")
+
 # All project-local res:// paths in GDScript should resolve (preloads/load literals).
 for script in (ROOT / "scripts").glob("*.gd"):
     source = script.read_text(encoding="utf-8")
