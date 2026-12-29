@@ -449,6 +449,20 @@ func _run() -> void:
 	check(player.shield_active, "holding touch GUARD raises the shield")
 	player.take_damage(20, 400.0)
 	check(player.health == 96, "held touch guard reduces damage to 4")
+	# Touch GUARD also deflects an enemy fire bolt back as a weaker shot.
+	var ui_reflections_before: int = game.shield_reflections
+	game._on_enemy_projectile(player.position + Vector2(-120.0, -55.0), 1.0, 20)
+	for _r in range(30):
+		await wait_physics(1)
+		if game.shield_reflections > ui_reflections_before:
+			break
+	check(game.shield_reflections == ui_reflections_before + 1, "held touch guard reflects an enemy fire bolt")
+	check(player.health == 96, "reflected fire bolt does not hurt the guarding hero")
+	var ui_bolt: Dictionary = {}
+	for ui_proj in game.projectiles:
+		if bool(ui_proj.get("reflected", false)):
+			ui_bolt = ui_proj
+	check(not ui_bolt.is_empty() and str(ui_bolt["kind"]) == "reflected_bolt" and int(ui_bolt["damage"]) == 12, "touch-guarded fire bolt returns as a 12 damage reflected bolt")
 	await wait_physics(40)
 	await touch_up(action_button_center("shield"), 8)
 	check(not player.shield_active, "releasing touch GUARD drops the shield")

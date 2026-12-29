@@ -40,16 +40,17 @@ $godot = 'C:\path\to\Godot_v4.8-stable_win64_console.exe'
 
 From the editor: Project → Export → **Android Debug** → Export Project. On Linux/macOS, `tools/build_android.sh` wraps the same command; it defaults to preset `Android Debug` and output `build/RiseOfTheIronKing-debug.apk`, overridable with `GODOT_BIN`, `GODOT_ANDROID_PRESET` and `ANDROID_APK_OUT`.
 
-## Built artifact (rebuilt 28 Dec 2026 22:00, feature pass)
+## Built artifact (rebuilt 29 Dec 2026 09:20, guard/special pass)
 
 - File: `build/RiseOfTheIronKing-debug.apk`
-- Size: 54,936,802 bytes (~52.4 MiB)
-- SHA-256: `3AC00E8190F8C9C70569D27A50F1B25E63FFEEB1188BA1469FF08A7FC8C79316`
+- Size: 54,949,090 bytes (~52.4 MiB)
+- SHA-256: `42D85D438F09915564F0F5FC9A6A22F67FEFA15F1CCF727BF61638721F026391`
 - `aapt2 dump badging`: package `com.fanproject.riseoftheironking`, versionCode `1`, versionName `0.1.0`, minSdk 24, targetSdk 36 (compiled against API 36), label `Rise of the Iron King`, native code `arm64-v8a` `x86_64`
 - `aapt2 dump xmltree … AndroidManifest.xml`: `android:screenOrientation=0` (landscape)
 - `apksigner verify --verbose`: v2 and v3 signature schemes valid, signed with the local debug key (`CN=Android Debug, O=Android, C=US`)
+- Export log: only `No project icon specified` warning, as in earlier builds; `export | Verifying APK... DONE`
 
-This is a **debug-signed** APK intended for sideloading and testing, not for store distribution. The earlier 27 Dec APK (54,875,362 bytes, SHA-256 `633F8FAA8B71633F350D3180A510EF076CB59BE0610B0C6F64DEF93449C5191E`) predates the feature pass and is superseded by the build above.
+This is a **debug-signed** APK intended for sideloading and testing, not for store distribution. Earlier builds are superseded: the 28 Dec APK (54,936,802 bytes, SHA-256 `3AC00E8190F8C9C70569D27A50F1B25E63FFEEB1188BA1469FF08A7FC8C79316`) and the 27 Dec APK (54,875,362 bytes, SHA-256 `633F8FAA8B71633F350D3180A510EF076CB59BE0610B0C6F64DEF93449C5191E`).
 
 ## Install and launch
 
@@ -62,16 +63,19 @@ The activity is `com.fanproject.riseoftheironking/com.godot.game.GodotAppLaunche
 
 ## Emulator verification summary
 
-Performed with `adb install`, `monkey`, `input tap / motionevent / keyevent`, `screencap`, `dumpsys` and `logcat`. Full results and screenshot references are in [`TEST_REPORT.md`](TEST_REPORT.md) section 5 and `screenshots/emulator_*.png`:
+Performed with `adb install`, `monkey`, `input tap / motionevent / keyevent`, `screencap`, `dumpsys` and `logcat`. Full results and screenshot references are in [`TEST_REPORT.md`](TEST_REPORT.md) section 5 and `screenshots/emulator_*.png` (21 images: 01–02 refreshed and 16–21 new on the 29 Dec build; 03–15 retained from the 28 Dec build):
 
 - landscape title screen fills the 20:9 display and shows the updated flight hint (`SPACE JUMP / AIR FLY · F FLY`)
-- rewritten How to Play page fits without clipping; Settings and BACK navigation work by touch
-- MASTER 40 %, MUSIC 40 % and SCREEN SHAKE OFF persisted across `am force-stop` and relaunch (verified both on screen and in `files/settings.cfg` via `run-as`)
-- START GAME, touch MODE switch, touch joystick running into wave 1 (`STREET PATROL`, troopers + Gunner), HIT taps in Armor mode chaining to `ROUNDHOUSE KICK` (combo 5, score 318)
+- rewritten How to Play page fits without clipping, now including the guard/reflect rules (`GUARD ... reflects fire at 60%`, `hold GUARD to reflect fire`); Settings and BACK navigation work by touch (29 Dec page refresh; settings persistence checked on the 28 Dec build)
+- MASTER 40 %, MUSIC 40 % and SCREEN SHAKE OFF persisted across `am force-stop` and relaunch on the 28 Dec build (verified both on screen and in `files/settings.cfg` via `run-as`; unchanged code in the 29 Dec build)
+- START GAME, touch MODE switch, touch joystick running into wave 1 (`STREET PATROL`, troopers + Gunner), HIT taps in Armor mode chaining to `ROUNDHOUSE KICK` (combo 5, score 318; 28 Dec build)
 - touch pause circle / RESUME, pause-menu MAIN MENU, new run, pause-menu → MAIN MENU
-- Android Back: How to Play → title; Settings → title (app stays alive); playing → paused; paused → resumed
-- **touch flight:** double-tap JUMP (second tap in mid-air) → `FLYING` tag, RISE button with pulsing ring, energy drained, green sigil/thruster VFX; holding RISE climbs; releasing leaves the hero hovering with `FLYING`/`RISE` still shown
-- **touch dive kick:** HEAVY while flying → `DIVE` tag, `DIVE KICK` callout, button relabelled DIVE, dive pose; landing shows the blast rings and the button returns to JUMP
+- Android Back: How to Play → title; Settings → title (app stays alive); playing → paused; paused → resumed (28 Dec build)
+- **touch guard reflection (29 Dec):** holding GUARD shows the HUD `WARD` badge, gold energy bar and ward ring; a Gunner/Drone fire bolt produces the `WARD REFLECT -7` toast, gold deflect rings and two gold bolts flying back — health stays steady while guarding, score rises by 7 from the returned hit, and the ULTIMATE bar charges
+- **touch specials (29 Dec):** from a fresh START GAME, SPEC in each mode plays the new multi-stage animation — Mystic `ARCANE NOVA` (rings, spirit columns, levitating burst), Armor `SEISMIC HAMMERFIST` (golden starburst, ground-plane shock rings, raised leap/slam pose) and Arcane `RIFT KICK` (blue rings, rift streak/slash, blink-kick pose), each spending its mode's energy cost
+- **live-combat special + defeat screen (29 Dec):** Armor SPEC cleared two troopers that had cornered the hero (score 235, shards 20, enemies felled 2); the hero later fell to the remaining Gunner and `THE CITY HAS FALLEN` appeared with the run summary, from which MAIN MENU returned to the title
+- **touch flight (28 Dec build):** double-tap JUMP (second tap in mid-air) → `FLYING` tag, RISE button with pulsing ring, energy drained, green sigil/thruster VFX; holding RISE climbs; releasing leaves the hero hovering with `FLYING`/`RISE` still shown
+- **touch dive kick (28 Dec build):** HEAVY while flying → `DIVE` tag, `DIVE KICK` callout, button relabelled DIVE, dive pose; landing shows the blast rings and the button returns to JUMP
 - no crashes, ANRs or GDScript errors in `logcat` for the app process; the software GL driver logged `SceneShaderGLES3` program-link warnings (see `TEST_REPORT.md`), while all captured 2D frames rendered correctly
 
 Emulator regression detail and limits (no physical device, audio unheard, no full playthrough) are listed in `TEST_REPORT.md` §5 and `KNOWN_ISSUES.md`.
@@ -83,7 +87,7 @@ Emulator regression detail and limits (no physical device, audio unheard, no ful
 3. Export the `Android Release` preset, optionally add `x86_64` back if you need emulator coverage.
 4. Install and test the signed release build on target devices before distribution.
 
-No release APK was built or tested in either pass.
+No release APK was built or tested in any pass.
 
 ## History
 

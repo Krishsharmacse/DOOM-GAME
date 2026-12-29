@@ -341,11 +341,82 @@ func _run() -> void:
 	player.take_damage(20, player.position.x + 50.0)
 	check(player.health == 80, "unshielded hit takes full damage")
 
+	# --- Guard ward: fire bolts are blocked and reflected weaker ------------
+	await _fresh_game()
+	player.position = Vector2(300, 560)
+	player.facing = 1.0
+	player.mode_index = 1
+	player.energy = 60.0
+	player.invulnerability = 0.0
+	player.shield_active = true
+	var reflect_target = game.spawn_enemy("colossus", 560, 560, false)
+	reflect_target.set_process(false)
+	game._on_enemy_projectile(Vector2(430, 505), -1.0, 20)
+	var saw_flash := false
+	for _i in range(40):
+		await wait_physics(1)
+		if player.shield_flash > 0.0:
+			saw_flash = true
+		if game.shield_reflections > 0:
+			break
+	check(game.shield_blocks == 1 and game.shield_reflections == 1, "held guard blocks the fire bolt and counts a reflection")
+	check(player.health == 100, "reflected fire bolt deals no damage to the guarding hero")
+	check(player.energy <= 57.0 and player.energy >= 54.0, "ward reflection spends 5 energy")
+	check(player.ultimate >= 3.0, "armor ward reflection charges ultimate")
+	check(saw_flash, "ward flashes when it deflects a fire bolt")
+	check(game.projectiles.size() == 1, "reflected bolt stays in flight")
+	var back_bolt: Dictionary = game.projectiles[0]
+	check(str(back_bolt["team"]) == "hero" and str(back_bolt["kind"]) == "reflected_bolt" and bool(back_bolt.get("reflected", false)), "fire bolt switches to a hero reflected bolt")
+	check(int(back_bolt["damage"]) == 12, "20 damage fire bolt is reflected at 60% (12)")
+	check(float(back_bolt["direction"]) > 0.0 and (back_bolt["velocity"] as Vector2).x > 0.0, "reflected bolt flies back toward the shooter")
+	await wait_physics(45)
+	check(is_instance_valid(reflect_target) and reflect_target.health == 540 - 12, "reflected bolt hits the shooter for reduced damage (12)")
+	check(game.projectiles.is_empty(), "reflected bolt is consumed on impact")
+	check(game.score >= 12 and player.ultimate >= 8.0, "reflected hit adds score and ultimate charge")
+
+	# Damage scaling across fire-bolt sizes, plus energy and guard gates.
+	await _fresh_game()
+	player.shield_active = true
+	player.mode_index = 1
+	player.energy = 50.0
+	player.ultimate = 0.0
+	var r20: int = player.guard_projectile(20, 400.0)
+	var r14: int = player.guard_projectile(14, 400.0)
+	var r11: int = player.guard_projectile(11, 400.0)
+	check(r20 == 12 and r14 == 8 and r11 == 7, "reflected damage is 60% of the incoming bolt (20->12, 14->8, 11->7)")
+	check(r11 < 11 and r14 < 14 and r20 < 20, "reflected attacks always deal less than the original hit")
+	check(is_equal_approx(player.energy, 35.0), "each guarded projectile spends 5 energy")
+	check(is_equal_approx(player.ultimate, 9.0), "every armor ward deflect charges 3 ultimate")
+	player.energy = 0.0
+	check(player.guard_projectile(20, 400.0) == 0, "empty energy ward cannot reflect fire bolts")
+	player.shield_active = false
+	player.energy = 50.0
+	check(player.guard_projectile(20, 400.0) == 0, "lowered guard cannot reflect fire bolts")
+
+	await _fresh_game()
+	player.mode_index = 0
+	player.shield_active = true
+	player.energy = 50.0
+	player.ultimate = 0.0
+	player.guard_projectile(20, 400.0)
+	check(is_equal_approx(player.ultimate, 2.0), "mystic ward deflect charges 2 ultimate")
+
+	# Unshielded fire bolt hits normally with no reflection.
+	await _fresh_game()
+	player.position = Vector2(300, 560)
+	player.facing = 1.0
+	player.energy = 100.0
+	player.invulnerability = 0.0
+	game._on_enemy_projectile(Vector2(430, 505), -1.0, 20)
+	await wait_physics(35)
+	check(player.health == 80 and game.shield_reflections == 0, "an unguarded fire bolt deals full damage and is not reflected")
+	check(game.projectiles.is_empty(), "an unguarded fire bolt is consumed on hit")
+
 	# --- Per-mode specials: damage, cost, animation state and VFX ----------
 	var special_cases := [
-		{"mode": 0, "anim": "special_mystic", "name": "ARCANE NOVA", "dmg": 45, "cost": 25.0},
-		{"mode": 1, "anim": "special_armor", "name": "SEISMIC HAMMERFIST", "dmg": 65, "cost": 30.0},
-		{"mode": 2, "anim": "special_arcane", "name": "RIFT KICK", "dmg": 50, "cost": 20.0}
+		{"mode": 0, "anim": "special_mystic", "name": "ARCANE NOVA", "dmg": 45, "cost": 25.0, "fx": ["column", "sigil", "orb", "ring", "spark"]},
+		{"mode": 1, "anim": "special_armor", "name": "SEISMIC HAMMERFIST", "dmg": 65, "cost": 30.0, "fx": ["groundwave", "star", "shard", "crack", "ring", "spark"]},
+		{"mode": 2, "anim": "special_arcane", "name": "RIFT KICK", "dmg": 50, "cost": 20.0, "fx": ["rift", "slash", "streak", "ring", "spark"]}
 	]
 	for case in special_cases:
 		await _fresh_game()
@@ -359,10 +430,18 @@ func _run() -> void:
 		await process_frame
 		check(player.action_anim == str(case["anim"]), "%s special plays its own animation state" % player.current_mode())
 		check(player.last_move_name == str(case["name"]), "%s special is named %s" % [player.current_mode(), str(case["name"])])
+		check(player.action_duration >= 0.8, "%s special animation runs 0.8s or longer for its multi-stage motion" % player.current_mode())
 		await wait_physics(2)
 		check(player.fx.size() > 0, "%s special spawns animation VFX" % player.current_mode())
 		check(player.energy <= 100.0 - float(case["cost"]) + 1.0, "%s special spends %.0f energy" % [player.current_mode(), float(case["cost"])])
 		check(spec_target.health == 540 - int(case["dmg"]), "%s special deals %d damage" % [player.current_mode(), int(case["dmg"])])
+		var seen_kinds := {}
+		for _k in range(58):
+			await wait_physics(1)
+			for fx_entry in player.fx:
+				seen_kinds[str(fx_entry["kind"])] = true
+		for fx_kind in case["fx"]:
+			check(seen_kinds.has(str(fx_kind)), "%s special VFX includes %s" % [player.current_mode(), str(fx_kind)])
 
 	# Specials refuse to fire without enough energy.
 	await _fresh_game()
@@ -405,7 +484,7 @@ func _run() -> void:
 	check(not is_instance_valid(bulwark_target) or bulwark_target.health <= 0, "ultimate deals enough damage to destroy a Bulwark")
 
 	# --- Animation data: procedural poses actually change per attack --------
-	var anim_durations := {"special_mystic": 0.62, "special_armor": 0.62, "special_arcane": 0.58, "ultimate_mystic": 1.15, "ultimate_armor": 1.15, "ultimate_arcane": 1.05}
+	var anim_durations := {"special_mystic": 0.92, "special_armor": 0.94, "special_arcane": 0.84, "ultimate_mystic": 1.15, "ultimate_armor": 1.15, "ultimate_arcane": 1.05}
 	for anim in anim_durations:
 		var signatures := {}
 		for frac in [0.0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9]:
@@ -417,8 +496,8 @@ func _run() -> void:
 	var sig_special := {}
 	for anim in ["special_mystic", "special_armor", "special_arcane"]:
 		player.action_anim = str(anim)
-		player.action_duration = 0.62
-		player.action_time = 0.62 * 0.5
+		player.action_duration = float(anim_durations[anim])
+		player.action_time = float(anim_durations[anim]) * 0.5
 		sig_special[_pose_signature(player._compute_pose())] = true
 	check(sig_special.size() == 3, "the three specials have unique mid-cast poses")
 	var sig_ultimate := {}

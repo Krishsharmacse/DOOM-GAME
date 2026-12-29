@@ -21,6 +21,9 @@ const FLY_START_COST := 6.0
 const FLY_DRAIN := 11.0
 const ENERGY_REGEN := 4.0
 const CHAIN_WINDOW := 0.9
+const SHIELD_BLOCK_COST := 5.0
+const SHIELD_REFLECT_RATIO := 0.6
+const SHIELD_FLASH_TIME := 0.24
 const MAX_FX := 90
 
 const ARMOR_CHAIN := [
@@ -63,6 +66,7 @@ var dash_cooldown := 0.0
 var dash_strike_window := 0.0
 var invulnerability := 0.0
 var shield_active := false
+var shield_flash := 0.0
 var mode_cooldown := 0.0
 var combo_index := 0
 var combo_age := 10.0
@@ -110,6 +114,7 @@ func reset_player() -> void:
 	dash_strike_window = 0.0
 	invulnerability = 0.0
 	shield_active = false
+	shield_flash = 0.0
 	mode_cooldown = 0.0
 	combo_index = 0
 	combo_age = 10.0
@@ -438,13 +443,13 @@ func _special_attack() -> void:
 	combo_index = 0
 	if mode == "MYSTIC":
 		area_attack_requested.emit(global_position + Vector2(facing * 35.0, -25.0), 110.0, 45)
-		_begin_action("special_mystic", 0.62, 0.25, "ARCANE NOVA")
+		_begin_action("special_mystic", 0.92, 0.28, "ARCANE NOVA")
 	elif mode == "ARMOR":
 		area_attack_requested.emit(global_position + Vector2(0, -10.0), 130.0, 65)
-		_begin_action("special_armor", 0.62, 0.25, "SEISMIC HAMMERFIST")
+		_begin_action("special_armor", 0.94, 0.30, "SEISMIC HAMMERFIST")
 	else:
 		area_attack_requested.emit(global_position + Vector2(facing * 95.0, -12.0), 100.0, 50)
-		_begin_action("special_arcane", 0.58, 0.22, "RIFT KICK")
+		_begin_action("special_arcane", 0.84, 0.26, "RIFT KICK")
 	stats_changed.emit()
 
 func _dive_kick() -> void:
@@ -514,7 +519,8 @@ func take_damage(amount: int, source_x: float) -> void:
 	var final_damage := float(amount)
 	if shield_active and energy > 0.0:
 		final_damage *= 0.2 if current_mode() == "ARMOR" else 0.5
-		energy = maxf(0.0, energy - 5.0)
+		energy = maxf(0.0, energy - SHIELD_BLOCK_COST)
+		_ward_block_fx(source_x)
 		if current_mode() == "ARMOR":
 			add_ultimate(3.0)
 	else:
@@ -535,6 +541,28 @@ func take_damage(amount: int, source_x: float) -> void:
 		player_died.emit()
 	stats_changed.emit()
 
+func guard_projectile(damage: int, source_x: float) -> int:
+	# Called when an enemy fire bolt reaches the hero while guarding.
+	# Spends shield energy, raises the deflect flash and returns the reflected
+	# bolt damage (60 % of the incoming hit); 0 means the hero was not guarding.
+	if is_dead or not shield_active or energy <= 0.0:
+		return 0
+	energy = maxf(0.0, energy - SHIELD_BLOCK_COST)
+	_ward_block_fx(source_x)
+	add_ultimate(3.0 if current_mode() == "ARMOR" else 2.0)
+	return maxi(1, int(round(float(damage) * SHIELD_REFLECT_RATIO)))
+
+func _ward_block_fx(source_x: float) -> void:
+	shield_flash = maxf(shield_flash, SHIELD_FLASH_TIME)
+	var side := signf(source_x - global_position.x)
+	if side == 0.0:
+		side = facing
+	var local := Vector2(side * facing * 34.0, -56.0)
+	var g := _glow_color()
+	_spawn_fx("ring", local, g, 58.0, 0.28)
+	_spawn_fx("slash", local, Color("#fff0cc"), 76.0, 0.22, Vector2.ZERO, 0.0)
+	_spawn_sparks(local, 7, g, 215.0, 0.26, Vector2.ZERO, 1.5, 0.0, 4.5)
+
 func _physics_process(delta: float) -> void:
 	if not is_active:
 		return
@@ -546,6 +574,7 @@ func _physics_process(delta: float) -> void:
 	dash_strike_window = maxf(0.0, dash_strike_window - delta)
 	invulnerability = maxf(0.0, invulnerability - delta)
 	hurt_flash = maxf(0.0, hurt_flash - delta)
+	shield_flash = maxf(0.0, shield_flash - delta)
 	mode_cooldown = maxf(0.0, mode_cooldown - delta)
 	move_callout_timer = maxf(0.0, move_callout_timer - delta)
 	if diving:
@@ -691,7 +720,13 @@ func _update_fx(delta: float) -> void:
 		f["t"] = float(f["t"]) + delta
 		var vel: Vector2 = f["vel"]
 		var pos: Vector2 = f["pos"]
-		if vel != Vector2.ZERO and str(f["kind"]) != "orb":
+		var kind := str(f["kind"])
+		if kind == "shard":
+			# Rock debris kicked up by the Seismic Hammerfist arcs under gravity.
+			vel.y += 560.0 * delta
+			vel.x *= maxf(0.0, 1.0 - 0.9 * delta)
+			f["vel"] = vel
+		if vel != Vector2.ZERO and kind != "orb":
 			f["pos"] = pos + vel * delta
 		if float(f["t"]) >= float(f["life"]):
 			fx.remove_at(i)
@@ -832,48 +867,125 @@ func _tick_action_fx() -> void:
 				_spawn_sparks(Vector2(0, -60), 8, g, 150.0, 0.3)
 		"special_mystic":
 			if t >= 0.02 and _fx_once("sigil0"):
-				_spawn_fx("sigil", Vector2(0, -4), g, 118.0, 0.66)
+				_spawn_fx("sigil", Vector2(0, -4), g, 126.0, 0.94)
 				_spawn_fx("ring", Vector2(0, -58), g, 86.0, 0.36)
 				_spawn_fx("sigil", Vector2(0, -74), Color("#d8ffe9"), 64.0, 0.5)
-			if t >= 0.12 and _fx_once("charge"):
-				_spawn_fx("orb", Vector2(0, -62), Color("#c8ffe0"), 78.0, 0.42, Vector2(9.0, 0.0), 0.0)
-				_spawn_fx("orb", Vector2(0, -62), g, 78.0, 0.42, Vector2(-7.0, 0.0), PI)
-				_spawn_fx("orb", Vector2(0, -62), Color("#ffffff"), 78.0, 0.42, Vector2(11.0, 0.0), PI * 0.5)
-			if t >= 0.34 and _fx_once("burst"):
-				_spawn_fx("ring", Vector2(0, -52), g, 150.0, 0.42)
-				_spawn_fx("ring", Vector2(0, -52), Color("#e6fff1"), 96.0, 0.32)
-				_spawn_fx("sigil", Vector2(0, -52), Color("#d8ffe9"), 136.0, 0.46)
-				_spawn_sparks(Vector2(0, -56), 14, g, 280.0, 0.44, Vector2.ZERO, TAU, 0.0, 6.0)
-			if t >= 0.46 and _fx_once("after"):
-				_spawn_fx("ring", Vector2(0, -58), g, 178.0, 0.24)
+			if t >= 0.06 and _fx_once("gather1"):
+				for i in range(6):
+					var ga := float(i) * TAU / 6.0 + 0.3
+					var gdir := Vector2(cos(ga), sin(ga))
+					_spawn_fx("spark", Vector2(0, -58) + gdir * Vector2(96.0, 78.0), g, 5.5, 0.24, -gdir * 300.0)
+			if t >= 0.14 and _fx_once("gather2"):
+				_spawn_fx("sigil", Vector2(0, -66), Color("#eafff2"), 46.0, 0.34)
+				_spawn_fx("orb", Vector2(0, -62), Color("#c8ffe0"), 46.0, 0.44, Vector2(10.0, 0.0), 0.0)
+				_spawn_fx("orb", Vector2(0, -62), g, 46.0, 0.44, Vector2(-9.0, 0.0), PI)
+				for i in range(6):
+					var ga2 := float(i) * TAU / 6.0 + 0.8
+					var gdir2 := Vector2(cos(ga2), sin(ga2))
+					_spawn_fx("spark", Vector2(0, -58) + gdir2 * Vector2(70.0, 58.0), Color("#eafff2"), 4.5, 0.2, -gdir2 * 320.0)
+			if t >= 0.22 and _fx_once("gather3"):
+				_spawn_fx("ring", Vector2(0, -58), Color("#eafff2"), 42.0, 0.16)
+				_spawn_fx("streak", Vector2(0, -112), g, 58.0, 0.18, Vector2(0, 200), -1.57)
+			if t >= 0.29 and _fx_once("burst"):
+				_spawn_fx("column", Vector2(0, -4), g, 290.0, 0.5)
+				_spawn_fx("column", Vector2(0, -14), Color("#eafff2"), 220.0, 0.4)
+				_spawn_fx("ring", Vector2(0, -58), g, 178.0, 0.46)
+				_spawn_fx("ring", Vector2(0, -58), Color("#ffffff"), 112.0, 0.32)
+				_spawn_fx("sigil", Vector2(0, -58), Color("#d8ffe9"), 158.0, 0.5)
+				_spawn_fx("slash", Vector2(0, -58), Color("#eafff2"), 120.0, 0.26, Vector2.ZERO, 1.57)
+				_spawn_fx("slash", Vector2(0, -58), g, 98.0, 0.24, Vector2.ZERO, 0.0)
+				_spawn_sparks(Vector2(0, -56), 18, g, 320.0, 0.48, Vector2.ZERO, TAU, 0.0, 6.0)
+				for i in range(4):
+					var oa := float(i) * TAU / 4.0 + 0.6
+					_spawn_fx("orb", Vector2(0, -58), g if i % 2 == 0 else Color("#eafff2"), 96.0, 0.56, Vector2(7.5 if i % 2 == 0 else -7.0, 0.0), oa)
+			if t >= 0.44 and _fx_once("pulse1"):
+				_spawn_fx("ring", Vector2(0, -58), g, 140.0, 0.34)
+				_spawn_fx("sigil", Vector2(12, -68), Color("#eafff2"), 92.0, 0.4)
+				_spawn_sparks(Vector2(0, -58), 8, Color("#d8ffe9"), 240.0, 0.32, Vector2.ZERO, TAU, 0.0, 4.5)
+			if t >= 0.60 and _fx_once("pulse2"):
+				_spawn_fx("ring", Vector2(0, -58), g, 124.0, 0.3)
+				_spawn_fx("ring", Vector2(0, -4), g, 190.0, 0.34)
+				_spawn_fx("orb", Vector2(0, -62), g, 58.0, 0.34, Vector2(8.0, 0.0), 0.0)
+			if t >= 0.76 and _fx_once("after"):
+				_spawn_fx("ring", Vector2(0, -58), g, 188.0, 0.3)
+				_spawn_fx("sigil", Vector2(0, -4), g, 112.0, 0.34)
 		"special_armor":
 			if t >= 0.02 and _fx_once("charge"):
-				_spawn_fx("ring", Vector2(0, -6), g, 76.0, 0.36)
-				_spawn_fx("sigil", Vector2(0, -4), Color("#ffe0a3"), 72.0, 0.42)
-				_spawn_sparks(Vector2(0, -4), 5, g, 120.0, 0.36, Vector2.ZERO, PI * 0.9, -PI * 0.5)
-			if t >= 0.38 and _fx_once("slam"):
-				_spawn_fx("ring", Vector2(0, -4), g, 165.0, 0.42)
-				_spawn_fx("ring", Vector2(0, -6), Color("#fff0cc"), 100.0, 0.3)
-				_spawn_fx("crack", Vector2(0, 0), Color("#ffd27a"), 160.0, 0.56)
-				_spawn_sparks(Vector2(0, -10), 14, g, 280.0, 0.44, Vector2.ZERO, PI * 1.25, -PI * 0.5, 6.0)
-				_spawn_fx("slash", Vector2(0, -30), Color("#fff0cc"), 120.0, 0.22, Vector2.ZERO, 1.57)
-			if t >= 0.52 and _fx_once("after"):
-				_spawn_fx("ring", Vector2(0, -4), g, 210.0, 0.28)
+				_spawn_fx("ring", Vector2(0, -4), g, 78.0, 0.36)
+				_spawn_fx("sigil", Vector2(0, -4), Color("#ffe0a3"), 76.0, 0.46)
+				_spawn_sparks(Vector2(0, -4), 6, g, 130.0, 0.34, Vector2.ZERO, PI * 0.9, -PI * 0.5, 5.0)
+			if t >= 0.10 and _fx_once("raise1"):
+				_spawn_fx("ring", Vector2(6, -112), Color("#fff0cc"), 46.0, 0.28)
+				_spawn_fx("sigil", Vector2(6, -112), g, 40.0, 0.36)
+				_spawn_fx("orb", Vector2(6, -116), Color("#fff0cc"), 26.0, 0.34, Vector2(14.0, 0.0), 0.0)
+			if t >= 0.20 and _fx_once("raise2"):
+				_spawn_fx("ring", Vector2(6, -118), g, 66.0, 0.3)
+				_spawn_fx("sigil", Vector2(6, -118), Color("#ffe0a3"), 62.0, 0.34)
+				for i in range(7):
+					var ha := -PI * 0.5 + (float(i) - 3.0) * 0.24
+					_spawn_fx("spark", Vector2(6, -118) + Vector2(cos(ha), sin(ha)) * 44.0, g, 5.0, 0.2, Vector2(cos(ha), sin(ha)) * -220.0)
+			if t >= 0.30 and _fx_once("leap"):
+				_spawn_fx("ring", Vector2(0, -4), g, 96.0, 0.26)
+				_spawn_fx("streak", Vector2(0, -24), Color("#fff0cc"), 86.0, 0.26, Vector2(0, -300), -1.57)
+				_spawn_fx("slash", Vector2(4, -112), g, 108.0, 0.2, Vector2.ZERO, 1.57)
+			if t >= 0.42 and _fx_once("slam"):
+				_spawn_fx("star", Vector2(0, -8), Color("#fff0cc"), 190.0, 0.34, Vector2.ZERO, 0.2)
+				_spawn_fx("groundwave", Vector2(0, -2), g, 330.0, 0.56)
+				_spawn_fx("groundwave", Vector2(0, -2), Color("#fff0cc"), 220.0, 0.4)
+				_spawn_fx("ring", Vector2(0, -4), g, 192.0, 0.46)
+				_spawn_fx("ring", Vector2(0, -6), Color("#fff0cc"), 124.0, 0.32)
+				_spawn_fx("ring", Vector2(0, -58), Color("#ffe0a3"), 86.0, 0.24)
+				_spawn_fx("crack", Vector2(0, 0), Color("#ffd27a"), 250.0, 0.74)
+				_spawn_fx("slash", Vector2(0, -28), Color("#fff0cc"), 136.0, 0.24, Vector2.ZERO, 1.57)
+				_spawn_sparks(Vector2(0, -10), 20, g, 340.0, 0.5, Vector2.ZERO, PI * 1.3, -PI * 0.5, 7.0)
+				for i in range(10):
+					var sx := (float(i) - 4.5) * 11.0 + sin(float(i) * 2.3) * 9.0
+					var svx := signf(sx) * (90.0 + float(i % 3) * 70.0)
+					var svy := -250.0 - float(i % 4) * 55.0
+					_spawn_fx("shard", Vector2(sx * 0.5, -8.0), Color("#ffd27a") if i % 3 == 0 else Color("#c98b4b"), 9.0 + float(i % 3) * 3.0, 0.62, Vector2(svx, svy), float(i) * 1.3)
+			if t >= 0.58 and _fx_once("after"):
+				_spawn_fx("ring", Vector2(0, -4), g, 248.0, 0.36)
+				_spawn_fx("groundwave", Vector2(0, -2), g, 290.0, 0.36)
+				_spawn_sparks(Vector2(0, -8), 8, Color("#ffe0a3"), 220.0, 0.3, Vector2.ZERO, PI, -PI * 0.5, 4.5)
+			if t >= 0.76 and _fx_once("settle"):
+				_spawn_fx("sigil", Vector2(0, -4), Color("#ffe0a3"), 96.0, 0.3)
 		"special_arcane":
 			if t >= 0.02 and _fx_once("coil"):
-				_spawn_fx("sigil", Vector2(0, -58), g, 52.0, 0.34)
+				_spawn_fx("sigil", Vector2(0, -4), g, 84.0, 0.4)
 				_spawn_fx("ring", Vector2(0, -58), g, 66.0, 0.26)
-			if t >= 0.26 and _fx_once("kick"):
-				_spawn_fx("slash", Vector2(0, -58), g, 100.0, 0.24, Vector2.ZERO, 0.0)
-				_spawn_fx("slash", Vector2(0, -58), Color("#e9fbff"), 78.0, 0.2, Vector2.ZERO, -0.1)
-				_spawn_fx("streak", Vector2(72, -58), Color("#e9fbff"), 92.0, 0.22, Vector2(300, 0), 0.0)
-				_spawn_fx("streak", Vector2(40, -42), g, 70.0, 0.2, Vector2(220, 0), 0.0)
-				_spawn_sparks(Vector2(88, -58), 8, g, 240.0, 0.26, Vector2.ZERO, 1.2, 0.0)
-			if t >= 0.38 and _fx_once("kick2"):
-				_spawn_fx("slash", Vector2(0, -58), g, 132.0, 0.26, Vector2.ZERO, 0.0)
-				_spawn_fx("ring", Vector2(48, -56), g, 88.0, 0.28)
-				_spawn_fx("ring", Vector2(0, -58), Color("#e9fbff"), 150.0, 0.24)
-				_spawn_sparks(Vector2(100, -56), 9, g, 300.0, 0.3, Vector2.ZERO, 1.3, 0.0, 6.0)
+				_spawn_fx("sigil", Vector2(6, -60), Color("#e9fbff"), 44.0, 0.34)
+				for i in range(4):
+					var ca := float(i) * TAU / 4.0 + 0.5
+					var cdir := Vector2(cos(ca), sin(ca))
+					_spawn_fx("spark", Vector2(6, -58) + cdir * Vector2(84.0, 70.0), Color("#e9fbff"), 5.0, 0.22, -cdir * 280.0)
+			if t >= 0.13 and _fx_once("coil2"):
+				_spawn_fx("ring", Vector2(18, -58), Color("#e9fbff"), 52.0, 0.2)
+				_spawn_fx("streak", Vector2(110, -58), g, 70.0, 0.2, Vector2(-260, 0), PI)
+				_spawn_fx("orb", Vector2(6, -60), g, 40.0, 0.26, Vector2(12.0, 0.0), 0.0)
+			if t >= 0.26 and _fx_once("launch"):
+				_spawn_fx("ring", Vector2(10, -12), g, 92.0, 0.28)
+				_spawn_fx("streak", Vector2(-24, -58), Color("#e9fbff"), 112.0, 0.24, Vector2(-300, 0), PI)
+				_spawn_fx("streak", Vector2(40, -58), Color("#e9fbff"), 120.0, 0.22, Vector2(420, 0), 0.0)
+			if t >= 0.29 and _fx_once("kick"):
+				_spawn_fx("rift", Vector2(84, -58), g, 132.0, 0.3, Vector2(260, 0), 0.0)
+				_spawn_fx("slash", Vector2(0, -58), g, 112.0, 0.24, Vector2.ZERO, 0.0)
+				_spawn_fx("slash", Vector2(0, -58), Color("#e9fbff"), 88.0, 0.2, Vector2.ZERO, -0.12)
+				_spawn_fx("streak", Vector2(74, -58), Color("#e9fbff"), 102.0, 0.22, Vector2(340, 0), 0.0)
+				_spawn_fx("streak", Vector2(44, -42), g, 76.0, 0.2, Vector2(250, 0), 0.0)
+				_spawn_sparks(Vector2(92, -58), 10, g, 270.0, 0.28, Vector2.ZERO, 1.25, 0.0)
+			if t >= 0.40 and _fx_once("kick2"):
+				_spawn_fx("rift", Vector2(108, -58), Color("#e9fbff"), 190.0, 0.34, Vector2(330, 0), 0.0)
+				_spawn_fx("slash", Vector2(0, -58), g, 144.0, 0.26, Vector2.ZERO, 0.0)
+				_spawn_fx("ring", Vector2(52, -56), g, 98.0, 0.3)
+				_spawn_fx("ring", Vector2(0, -58), Color("#e9fbff"), 164.0, 0.26)
+				_spawn_fx("ring", Vector2(10, -8), g, 128.0, 0.28)
+				_spawn_sparks(Vector2(106, -56), 12, g, 330.0, 0.32, Vector2.ZERO, 1.35, 0.0, 6.0)
+			if t >= 0.54 and _fx_once("after"):
+				_spawn_fx("ring", Vector2(24, -58), g, 118.0, 0.26)
+				_spawn_fx("ring", Vector2(10, -6), g, 150.0, 0.3)
+				_spawn_sparks(Vector2(60, -52), 7, Color("#e9fbff"), 240.0, 0.28, Vector2.ZERO, 1.3, 0.0, 4.5)
+			if t >= 0.68 and _fx_once("settle"):
+				_spawn_fx("sigil", Vector2(0, -4), g, 86.0, 0.26)
 		"ultimate_mystic":
 			if t >= 0.02 and _fx_once("u0"):
 				_spawn_fx("sigil", Vector2(0, -118), g, 170.0, 1.1)
@@ -1357,114 +1469,137 @@ func _compute_pose() -> Dictionary:
 			p["leg_f"] = Vector2(0.10 + 0.26 * ext, -0.06 - 0.2 * ext)
 			p["leg_b"] = Vector2(-0.10 - 0.30 * ext, 0.06 + 0.2 * ext)
 		"special_mystic":
-			if u < 0.34:
-				var k := _sm(u / 0.34)
-				p["lift"] = -24.0 * k
-				p["lean"] = -0.08 * k
-				p["arm_f"] = Vector2(lerpf(0.26, 2.78, k), lerpf(0.36, 0.18, k))
-				p["arm_b"] = Vector2(lerpf(-0.22, -2.74, k), lerpf(0.42, 0.18, k))
-				p["leg_f"] = Vector2(0.10 + 0.25 * k, -0.06 - 0.25 * k)
-				p["leg_b"] = Vector2(-0.10 - 0.25 * k, 0.06 + 0.25 * k)
-				p["cape"] = 1.0 + 0.8 * k
-				p["cape_rise"] = k
-				p["glow"] = 1.4 * k
-				p["aura"] = 0.8 * k
-			elif u < 0.64:
-				var k2 := _sm((u - 0.34) / 0.10)
-				var fall := _sm((u - 0.34) / 0.30)
-				p["lift"] = -24.0 * (1.0 - 0.45 * fall)
-				p["lean"] = 0.05 * k2
-				p["arm_f"] = Vector2(lerpf(2.78, 1.57, k2), 0.05)
-				p["arm_b"] = Vector2(lerpf(-2.74, -1.57, k2), 0.05)
-				p["leg_f"] = Vector2(0.35, -0.3)
-				p["leg_b"] = Vector2(-0.35, 0.3)
-				p["cape"] = 1.8
+			if u < 0.30:
+				# Gather: sink into a crouch and draw both hands together at the chest.
+				var k := _sm(u / 0.30)
+				p["lift"] = 9.0 * k
+				p["lean"] = 0.14 * k
+				p["arm_f"] = Vector2(lerpf(0.26, 1.45, k), lerpf(0.36, 1.28, k))
+				p["arm_b"] = Vector2(lerpf(-0.22, 1.22, k), lerpf(0.42, 1.38, k))
+				p["leg_f"] = Vector2(lerpf(0.10, 0.42, k), lerpf(-0.06, -0.62, k))
+				p["leg_b"] = Vector2(lerpf(-0.10, -0.46, k), lerpf(0.06, 0.66, k))
+				p["cape"] = 1.0 + 0.3 * k
+				p["glow"] = 1.3 * k
+				p["aura"] = 0.5 * k
+				p["bob"] = sin(t * 46.0) * 1.2 * k
+			elif u < 0.72:
+				# Burst: lift off and fling both arms wide while levitating.
+				var k2 := _sm((u - 0.30) / 0.07)
+				var float_y := sin(t * 9.5) * 2.6
+				p["lift"] = lerpf(9.0, -36.0, k2) + float_y
+				p["lean"] = lerpf(0.14, -0.10, k2)
+				p["arm_f"] = Vector2(lerpf(1.45, 1.98, k2), lerpf(1.28, 0.5, k2))
+				p["arm_b"] = Vector2(lerpf(1.22, -1.98, k2), lerpf(1.38, 0.5, k2))
+				p["leg_f"] = Vector2(lerpf(0.42, 0.38, k2), lerpf(-0.62, -0.95, k2))
+				p["leg_b"] = Vector2(lerpf(-0.46, -0.34, k2), lerpf(0.66, 0.92, k2))
+				p["cape"] = 1.95 + 0.14 * sin(t * 10.0)
 				p["cape_rise"] = 1.0
-				p["glow"] = 2.0
+				p["glow"] = 2.2
 				p["aura"] = 1.0
+				p["thruster"] = 0.35 + 0.1 * sin(t * 16.0)
 			else:
-				var k3 := _sm((u - 0.64) / 0.36)
-				p["lift"] = lerpf(-11.0, 0.0, k3)
-				p["arm_f"] = Vector2(lerpf(1.57, 0.26, k3), lerpf(0.05, 0.36, k3))
-				p["arm_b"] = Vector2(lerpf(-1.57, -0.22, k3), lerpf(0.05, 0.42, k3))
-				p["leg_f"] = Vector2(lerpf(0.35, 0.10, k3), lerpf(-0.3, -0.06, k3))
-				p["leg_b"] = Vector2(lerpf(-0.35, -0.10, k3), lerpf(0.3, 0.06, k3))
-				p["cape"] = lerpf(1.8, 1.0, k3)
+				# Settle back down to the ground.
+				var k3 := _sm((u - 0.72) / 0.28)
+				p["lift"] = lerpf(-36.0, 0.0, k3)
+				p["lean"] = lerpf(-0.10, 0.0, k3)
+				p["arm_f"] = Vector2(lerpf(1.98, 0.26, k3), lerpf(0.5, 0.36, k3))
+				p["arm_b"] = Vector2(lerpf(-1.98, -0.22, k3), lerpf(0.5, 0.42, k3))
+				p["leg_f"] = Vector2(lerpf(0.38, 0.10, k3), lerpf(-0.95, -0.06, k3))
+				p["leg_b"] = Vector2(lerpf(-0.34, -0.10, k3), lerpf(0.92, 0.06, k3))
+				p["cape"] = lerpf(1.95, 1.0, k3)
 				p["cape_rise"] = 1.0 - k3
-				p["glow"] = 2.0 * (1.0 - k3)
+				p["glow"] = 2.2 * (1.0 - k3)
 				p["aura"] = 1.0 * (1.0 - k3)
+				p["thruster"] = 0.35 * (1.0 - k3)
 		"special_armor":
-			if u < 0.38:
-				var k := _sm(u / 0.38)
-				p["lift"] = 5.0 * k
-				p["lean"] = -0.14 * k
-				p["arm_f"] = Vector2(lerpf(0.26, 2.85, k), lerpf(0.36, 0.25, k))
-				p["arm_b"] = Vector2(lerpf(-0.22, 2.55, k), lerpf(0.42, 0.3, k))
-				p["leg_f"] = Vector2(0.10 + 0.35 * k, -0.06 - 0.45 * k)
-				p["leg_b"] = Vector2(-0.10 - 0.35 * k, 0.06 + 0.45 * k)
-				p["cape"] = 1.0 + 0.5 * k
+			if u < 0.34:
+				# Wind-up: coil low with both fists raised high overhead.
+				var k := _sm(u / 0.34)
+				p["lift"] = 10.0 * k
+				p["lean"] = -0.24 * k
+				p["arm_f"] = Vector2(lerpf(0.26, 2.95, k), lerpf(0.36, 0.48, k))
+				p["arm_b"] = Vector2(lerpf(-0.22, 2.78, k), lerpf(0.42, 0.52, k))
+				p["leg_f"] = Vector2(lerpf(0.10, 0.44, k), lerpf(-0.06, -0.66, k))
+				p["leg_b"] = Vector2(lerpf(-0.10, -0.46, k), lerpf(0.06, 0.7, k))
+				p["cape"] = 1.0 + 0.4 * k
 				p["glow"] = 1.3 * k
 				p["aura"] = 0.6 * k
-			elif u < 0.72:
-				var k2 := _sm((u - 0.38) / 0.08)
-				p["lift"] = lerpf(5.0, 9.0, k2)
-				p["lean"] = lerpf(-0.14, 0.40, k2)
-				p["arm_f"] = Vector2(lerpf(2.85, 0.80, k2), lerpf(0.25, 0.05, k2))
-				p["arm_b"] = Vector2(lerpf(2.55, 0.66, k2), lerpf(0.3, 0.08, k2))
-				p["leg_f"] = Vector2(lerpf(0.45, 0.68, k2), lerpf(-0.51, -0.95, k2))
-				p["leg_b"] = Vector2(lerpf(-0.45, -0.58, k2), lerpf(0.51, 0.85, k2))
-				p["cape"] = 1.5
-				p["cape_rise"] = 0.5
-				p["glow"] = 1.8
-				p["aura"] = 0.9
-			else:
-				var k3 := _sm((u - 0.72) / 0.28)
-				p["lift"] = lerpf(9.0, 0.0, k3)
-				p["lean"] = lerpf(0.40, 0.0, k3)
-				p["arm_f"] = Vector2(lerpf(0.80, 0.26, k3), lerpf(0.05, 0.36, k3))
-				p["arm_b"] = Vector2(lerpf(0.66, -0.22, k3), lerpf(0.08, 0.42, k3))
-				p["leg_f"] = Vector2(lerpf(0.68, 0.10, k3), lerpf(-0.95, -0.06, k3))
-				p["leg_b"] = Vector2(lerpf(-0.58, -0.10, k3), lerpf(0.85, 0.06, k3))
-				p["cape"] = lerpf(1.5, 1.0, k3)
-				p["cape_rise"] = 0.5 * (1.0 - k3)
-				p["glow"] = 1.8 * (1.0 - k3)
-				p["aura"] = 0.9 * (1.0 - k3)
-		"special_arcane":
-			if u < 0.28:
-				var k := _sm(u / 0.28)
-				p["lift"] = 7.0 * k
-				p["lean"] = -0.18 * k
-				p["arm_f"] = Vector2(lerpf(0.26, -0.9, k), lerpf(0.36, 0.5, k))
-				p["arm_b"] = Vector2(lerpf(-0.22, -1.1, k), lerpf(0.42, 0.4, k))
-				p["leg_f"] = Vector2(lerpf(0.10, 1.1, k), lerpf(-0.06, -1.5, k))
-				p["leg_b"] = Vector2(-0.1, 0.3 * k + 0.06)
-				p["cape"] = 1.0 + 0.5 * k
-				p["glow"] = 1.0 * k
-				p["aura"] = 0.5 * k
-			elif u < 0.74:
-				var k2 := _sm((u - 0.28) / 0.10)
-				var hold := _sm((u - 0.62) / 0.12)
-				p["lift"] = -14.0 * k2 * (1.0 - 0.5 * hold)
-				p["lean"] = -0.05 * k2
-				p["arm_f"] = Vector2(-1.15, 0.25)
-				p["arm_b"] = Vector2(-1.35, 0.2)
-				p["leg_f"] = Vector2(1.56, 0.0)
-				p["leg_b"] = Vector2(0.35, -1.35)
+				p["bob"] = sin(t * 40.0) * 1.2 * k
+			elif u < 0.44:
+				# Leap: spring upward with the fists still cocked overhead.
+				var k2 := _sm((u - 0.34) / 0.06)
+				p["lift"] = lerpf(10.0, -32.0, k2)
+				p["lean"] = lerpf(-0.24, -0.06, k2)
+				p["arm_f"] = Vector2(2.95, 0.42)
+				p["arm_b"] = Vector2(2.78, 0.46)
+				p["leg_f"] = Vector2(lerpf(0.44, 0.58, k2), lerpf(-0.66, -0.95, k2))
+				p["leg_b"] = Vector2(lerpf(-0.46, -0.5, k2), lerpf(0.7, 0.95, k2))
 				p["cape"] = 1.55
-				p["cape_rise"] = 0.6
-				p["glow"] = 1.5
+				p["cape_rise"] = 0.5 * k2
+				p["glow"] = 1.9
+				p["aura"] = 0.8
+			elif u < 0.72:
+				# Slam: crash down into a deep crouch, both fists driven into the ground.
+				var k3 := _sm((u - 0.44) / 0.06)
+				var shake := sin(t * 62.0) * 1.4 if u > 0.50 else 0.0
+				p["lift"] = lerpf(-32.0, 15.0, k3) + shake
+				p["lean"] = lerpf(-0.06, 0.52, k3)
+				p["arm_f"] = Vector2(lerpf(2.95, 0.86, k3), lerpf(0.42, 0.06, k3))
+				p["arm_b"] = Vector2(lerpf(2.78, 0.72, k3), lerpf(0.46, 0.10, k3))
+				p["leg_f"] = Vector2(lerpf(0.58, 0.74, k3), lerpf(-0.95, -1.02, k3))
+				p["leg_b"] = Vector2(lerpf(-0.5, -0.64, k3), lerpf(0.95, 0.94, k3))
+				p["cape"] = 1.65
+				p["cape_rise"] = 0.5 * (1.0 - k3)
+				p["glow"] = 2.3
+				p["aura"] = 1.0
+			else:
+				var k4 := _sm((u - 0.72) / 0.28)
+				p["lift"] = lerpf(15.0, 0.0, k4)
+				p["lean"] = lerpf(0.52, 0.0, k4)
+				p["arm_f"] = Vector2(lerpf(0.86, 0.26, k4), lerpf(0.06, 0.36, k4))
+				p["arm_b"] = Vector2(lerpf(0.72, -0.22, k4), lerpf(0.10, 0.42, k4))
+				p["leg_f"] = Vector2(lerpf(0.74, 0.10, k4), lerpf(-1.02, -0.06, k4))
+				p["leg_b"] = Vector2(lerpf(-0.64, -0.10, k4), lerpf(0.94, 0.06, k4))
+				p["cape"] = lerpf(1.65, 1.0, k4)
+				p["glow"] = 2.3 * (1.0 - k4)
+				p["aura"] = 1.0 * (1.0 - k4)
+		"special_arcane":
+			if u < 0.30:
+				# Coil: drop low, sweep the arms back and chamber the front leg high.
+				var k := _sm(u / 0.30)
+				p["lift"] = 9.0 * k
+				p["lean"] = -0.24 * k
+				p["arm_f"] = Vector2(lerpf(0.26, -1.05, k), lerpf(0.36, 0.48, k))
+				p["arm_b"] = Vector2(lerpf(-0.22, -1.28, k), lerpf(0.42, 0.42, k))
+				p["leg_f"] = Vector2(lerpf(0.10, 1.18, k), lerpf(-0.06, -1.58, k))
+				p["leg_b"] = Vector2(lerpf(-0.10, -0.06, k), lerpf(0.06, 0.34, k))
+				p["cape"] = 1.0 + 0.45 * k
+				p["glow"] = 1.1 * k
+				p["aura"] = 0.5 * k
+			elif u < 0.64:
+				# Blink kick: snap the front leg out level and hover through the strike.
+				var k2 := _sm((u - 0.30) / 0.07)
+				p["lift"] = lerpf(9.0, -19.0, k2)
+				p["lean"] = lerpf(-0.24, -0.16, k2)
+				p["arm_f"] = Vector2(lerpf(-1.05, -1.3, k2), lerpf(0.48, 0.26, k2))
+				p["arm_b"] = Vector2(lerpf(-1.28, -1.5, k2), lerpf(0.42, 0.2, k2))
+				p["leg_f"] = Vector2(lerpf(1.18, 1.58, k2), lerpf(-1.58, 0.0, k2))
+				p["leg_b"] = Vector2(lerpf(-0.06, 0.34, k2), lerpf(0.34, -1.4, k2))
+				p["cape"] = 1.8
+				p["cape_rise"] = 0.75
+				p["glow"] = 2.0
 				p["aura"] = 0.9
 			else:
-				var k3 := _sm((u - 0.74) / 0.26)
-				p["lift"] = lerpf(-7.0, 0.0, k3)
-				p["lean"] = lerpf(-0.05, 0.0, k3)
-				p["arm_f"] = Vector2(lerpf(-1.15, 0.26, k3), lerpf(0.25, 0.36, k3))
-				p["arm_b"] = Vector2(lerpf(-1.35, -0.22, k3), lerpf(0.2, 0.42, k3))
-				p["leg_f"] = Vector2(lerpf(1.56, 0.10, k3), lerpf(0.0, -0.06, k3))
-				p["leg_b"] = Vector2(lerpf(0.35, -0.10, k3), lerpf(-1.35, 0.06, k3))
-				p["cape"] = lerpf(1.55, 1.0, k3)
-				p["cape_rise"] = 0.6 * (1.0 - k3)
-				p["glow"] = 1.5 * (1.0 - k3)
+				var k3 := _sm((u - 0.64) / 0.36)
+				p["lift"] = lerpf(-19.0, 0.0, k3)
+				p["lean"] = lerpf(-0.16, 0.0, k3)
+				p["arm_f"] = Vector2(lerpf(-1.3, 0.26, k3), lerpf(0.26, 0.36, k3))
+				p["arm_b"] = Vector2(lerpf(-1.5, -0.22, k3), lerpf(0.2, 0.42, k3))
+				p["leg_f"] = Vector2(lerpf(1.58, 0.10, k3), lerpf(0.0, -0.06, k3))
+				p["leg_b"] = Vector2(lerpf(0.34, -0.10, k3), lerpf(-1.4, 0.06, k3))
+				p["cape"] = lerpf(1.8, 1.0, k3)
+				p["cape_rise"] = 0.75 * (1.0 - k3)
+				p["glow"] = 2.0 * (1.0 - k3)
 				p["aura"] = 0.9 * (1.0 - k3)
 		"ultimate_mystic":
 			if u < 0.34:
@@ -1777,10 +1912,21 @@ func _draw() -> void:
 	# Energy guard ward.
 	if shield_active and not is_dead:
 		var ward := Vector2(8.0, -56.0)
-		draw_arc(ward, 64.0, -1.35, 1.35, 36, Color(glow.r, glow.g, glow.b, 0.82), 5.0, true)
-		draw_arc(ward, 56.0, -1.15, 1.15, 30, Color(1.0, 1.0, 1.0, 0.35), 2.0, true)
-		draw_circle(Vector2(60.0, -56.0), 8.0, Color(glow.r, glow.g, glow.b, 0.75))
-		draw_circle(Vector2(60.0, -56.0), 3.5, Color("#f4fff8"))
+		var ward_live := energy > 0.0
+		var ward_flash := clampf(shield_flash / SHIELD_FLASH_TIME, 0.0, 1.0)
+		var ward_pulse := 0.5 + 0.5 * sin(animation_time * 9.0)
+		var ward_dim := 1.0 if ward_live else 0.3
+		draw_arc(ward, 64.0, -1.35, 1.35, 36, Color(glow.r, glow.g, glow.b, 0.82 * ward_dim), 5.0, true)
+		draw_arc(ward, 56.0, -1.15, 1.15, 30, Color(1.0, 1.0, 1.0, 0.35 * ward_dim), 2.0, true)
+		draw_circle(Vector2(60.0, -56.0), 8.0, Color(glow.r, glow.g, glow.b, 0.75 * ward_dim))
+		draw_circle(Vector2(60.0, -56.0), 3.5, Color("#f4fff8") if ward_live else Color(0.7, 0.75, 0.74, 0.6))
+		if ward_live:
+			draw_arc(ward, 72.0, -1.5, 1.5, 40, Color(glow.r, glow.g, glow.b, 0.2 + 0.12 * ward_pulse), 2.5, true)
+		if ward_flash > 0.0:
+			# Deflection flash: white-gold shock rings burst off the ward.
+			draw_arc(ward, 66.0 + 30.0 * (1.0 - ward_flash), 0.0, TAU, 44, Color(1.0, 0.94, 0.72, ward_flash), 5.0, true)
+			draw_arc(ward, 50.0 + 20.0 * (1.0 - ward_flash), 0.0, TAU, 36, Color(glow.r, glow.g, glow.b, ward_flash * 0.85), 3.5, true)
+			draw_circle(Vector2(52.0, -56.0), 12.0 * ward_flash + 4.0, Color(1.0, 0.96, 0.8, ward_flash * 0.75))
 
 	# Invulnerability shimmer.
 	if invulnerability > 0.0 and int(animation_time * 22.0) % 2 == 0:
@@ -1871,3 +2017,75 @@ func _draw_fx() -> void:
 							pts2.append(pos + Vector2(bx, -2.0 - float(branch_i) * 8.0 * sin(float(i) * 1.3)))
 						draw_polyline(pts2, Color(c.r, c.g, c.b, alpha * (0.85 - 0.3 * float(branch_i))), 4.0 - float(branch_i), true)
 				draw_line(pos, pos + Vector2(0.0, -size * 0.22 * grow), col, 4.0, true)
+			"star":
+				# Ground-slam impact starburst: an expanding 12-point flash.
+				var star_r := size * (0.28 + 0.72 * (1.0 - pow(1.0 - prog, 2.0)))
+				var star_rot := angle + t * 2.4
+				var star_pts := PackedVector2Array()
+				for i in range(24):
+					var sa := star_rot + float(i) * TAU / 24.0
+					var sr := star_r if i % 2 == 0 else star_r * (0.36 if i % 4 == 0 else 0.52)
+					star_pts.append(pos + Vector2(cos(sa), sin(sa)) * sr)
+				draw_colored_polygon(star_pts, Color(c.r, c.g, c.b, alpha * 0.5))
+				star_pts.append(star_pts[0])
+				draw_polyline(star_pts, col, 3.0 * (1.0 - prog) + 1.0, true)
+				draw_circle(pos, star_r * 0.20, Color(1.0, 1.0, 1.0, alpha * 0.85))
+				draw_arc(pos, star_r * 0.46, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, alpha * 0.5), 2.5, true)
+			"groundwave":
+				# Shockwave racing outwards along the ground plane.
+				var gw_rx := size * (0.10 + 0.90 * (1.0 - pow(1.0 - prog, 2.0)))
+				var gw_ry := gw_rx * 0.15
+				for layer in [0, 1]:
+					var lf: float = float(layer)
+					var lrx := gw_rx * (1.0 - 0.26 * lf)
+					var lry := gw_ry * (1.0 - 0.26 * lf)
+					var lpts := PackedVector2Array()
+					for i in range(37):
+						var ga2 := PI + float(i) * PI / 36.0
+						lpts.append(pos + Vector2(cos(ga2) * lrx, sin(ga2) * lry))
+					draw_polyline(lpts, Color(c.r, c.g, c.b, alpha * (0.95 - 0.45 * lf)), 5.5 * (1.0 - prog) + 1.2 + lf, true)
+				var dust_pts := PackedVector2Array()
+				for i in range(33):
+					var da := PI + float(i) * PI / 32.0
+					dust_pts.append(pos + Vector2(cos(da) * gw_rx, sin(da) * gw_ry - 4.0 - 10.0 * prog * absf(sin(da))))
+				draw_polyline(dust_pts, Color(1.0, 1.0, 1.0, alpha * 0.35), 2.0, true)
+			"shard":
+				# Spinning rock fragment with a fading motion trail.
+				var sh_scale := size * (1.0 - 0.45 * prog)
+				var sh_rot := angle + t * 11.0
+				var sh_pts := PackedVector2Array([
+					pos + Vector2(cos(sh_rot), sin(sh_rot)) * sh_scale * 1.4,
+					pos + Vector2(cos(sh_rot + 2.2), sin(sh_rot + 2.2)) * sh_scale * 0.8,
+					pos + Vector2(cos(sh_rot + 3.6), sin(sh_rot + 3.6)) * sh_scale * 0.95,
+					pos + Vector2(cos(sh_rot + 5.1), sin(sh_rot + 5.1)) * sh_scale * 0.7
+				])
+				if vel.length_squared() > 100.0:
+					draw_line(pos, pos - vel * 0.045, Color(c.r, c.g, c.b, alpha * 0.35), 3.0, true)
+				draw_colored_polygon(sh_pts, col)
+				sh_pts.append(sh_pts[0])
+				draw_polyline(sh_pts, Color(1.0, 0.96, 0.82, alpha * 0.7), 1.5, true)
+			"rift":
+				# Rift Kick dimensional tear: a bright vertical slit that races forward.
+				var rdir := Vector2(cos(angle), sin(angle))
+				var rperp := Vector2(-rdir.y, rdir.x)
+				var rlen := size * (0.62 + 0.38 * (1.0 - prog))
+				var rwid := size * (0.16 + 0.06 * sin(t * 44.0))
+				var lens := PackedVector2Array()
+				for i in range(9):
+					var lf2 := float(i) / 8.0
+					var ly := lerpf(-rlen * 0.5, rlen * 0.5, lf2)
+					var lw := sin(lf2 * PI) * rwid * (1.0 if i % 2 == 0 else 0.72)
+					lens.append(pos + rperp * ly - rdir * lw)
+				for i in range(8, -1, -1):
+					var lf3 := float(i) / 8.0
+					var ly2 := lerpf(-rlen * 0.5, rlen * 0.5, lf3)
+					var lw2 := sin(lf3 * PI) * rwid * (1.0 if i % 2 == 0 else 0.72)
+					lens.append(pos + rperp * ly2 + rdir * lw2)
+				draw_colored_polygon(lens, Color(c.r, c.g, c.b, alpha * 0.42))
+				lens.append(lens[0])
+				draw_polyline(lens, col, 3.2, true)
+				draw_line(pos - rperp * rlen * 0.42, pos + rperp * rlen * 0.42, Color(1.0, 1.0, 1.0, alpha * 0.9), 2.4, true)
+				draw_line(pos - rdir * rwid * 1.1, pos + rdir * rwid * 4.2, Color(c.r, c.g, c.b, alpha * 0.6), 2.0, true)
+				draw_line(pos + rdir * rwid * 0.9, pos + rdir * rwid * 4.8 - rperp * rlen * 0.12, Color(1.0, 1.0, 1.0, alpha * 0.5), 1.6, true)
+				draw_circle(pos + rperp * rlen * 0.5, 4.0, Color(1.0, 1.0, 1.0, alpha * 0.85))
+				draw_circle(pos - rperp * rlen * 0.5, 4.0, Color(1.0, 1.0, 1.0, alpha * 0.85))

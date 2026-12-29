@@ -26,6 +26,8 @@ var current_combo := 0
 var combo_timer := 0.0
 var score := 0
 var defeated_count := 0
+var shield_blocks := 0
+var shield_reflections := 0
 var best_score := 0
 var victories := 0
 
@@ -78,6 +80,8 @@ func start_game() -> void:
 	highest_combo = 0
 	score = 0
 	defeated_count = 0
+	shield_blocks = 0
+	shield_reflections = 0
 	player.reset_player()
 	player.position = Vector2(180, 560)
 	state = "playing"
@@ -398,17 +402,56 @@ func _update_projectiles(delta: float) -> void:
 					if not hit_ids.has(enemy_id):
 						hit_ids.append(enemy_id)
 						projectile["hit_ids"] = hit_ids
-						enemy.take_damage(int(projectile["damage"]), 160.0, float(projectile["direction"]))
-						_spawn_effect(pos, Color("#65ffae"), 0.2, 8)
-						player.add_ultimate(3.0)
+						var hit_damage := int(projectile["damage"])
+						enemy.take_damage(hit_damage, 160.0, float(projectile["direction"]))
+						if bool(projectile.get("reflected", false)):
+							# A deflected fire bolt strikes with reduced damage and a bonus.
+							_spawn_effect(pos, Color("#ffe08a"), 0.3, 14)
+							player.add_ultimate(5.0)
+							score += hit_damage
+							add_shake(3.0)
+							if audio != null:
+								audio.play_sfx("impact")
+						else:
+							_spawn_effect(pos, Color("#65ffae"), 0.2, 8)
+							player.add_ultimate(3.0)
 						if not bool(projectile["piercing"]):
 							consumed = true
 							break
 		else:
-			if (player.global_position + Vector2(0, -55.0)).distance_to(pos) < 38.0:
-				player.take_damage(int(projectile["damage"]), pos.x)
-				_spawn_effect(pos, Color("#ff7755"), 0.18, 7)
-				consumed = true
+			var chest: Vector2 = player.global_position + Vector2(0, -55.0)
+			var guard_reach := 46.0 if player.shield_active else 38.0
+			if chest.distance_to(pos) < guard_reach:
+				var incoming_damage := int(projectile["damage"])
+				var reflected_damage: int = player.guard_projectile(incoming_damage, pos.x)
+				if reflected_damage > 0:
+					# The ward absorbs the fire bolt and hurls it back at reduced power.
+					shield_blocks += 1
+					shield_reflections += 1
+					var incoming_velocity: Vector2 = projectile["velocity"]
+					var back_dir := -incoming_velocity.normalized()
+					if back_dir.length_squared() < 0.01:
+						back_dir = Vector2(-player.facing, 0.0)
+					projectile["position"] = pos
+					projectile["velocity"] = back_dir * maxf(360.0, incoming_velocity.length() * 1.18)
+					projectile["direction"] = signf(back_dir.x) if absf(back_dir.x) > 0.01 else -player.facing
+					projectile["team"] = "hero"
+					projectile["kind"] = "reflected_bolt"
+					projectile["damage"] = reflected_damage
+					projectile["ttl"] = 2.4
+					projectile["hit_ids"] = []
+					projectile["piercing"] = false
+					projectile["reflected"] = true
+					_spawn_effect(pos, player._glow_color(), 0.34, 16)
+					add_shake(2.0)
+					if hud != null:
+						hud.show_toast("WARD REFLECT  -%d" % reflected_damage)
+					if audio != null:
+						audio.play_sfx("impact")
+				else:
+					player.take_damage(incoming_damage, pos.x)
+					_spawn_effect(pos, Color("#ff7755"), 0.18, 7)
+					consumed = true
 		if consumed or float(projectile["ttl"]) <= 0.0 or absf(pos.x - player.global_position.x) > 1100.0:
 			projectiles.remove_at(i)
 		else:
@@ -450,11 +493,20 @@ func _draw() -> void:
 	for projectile in projectiles:
 		var pos: Vector2 = projectile["position"]
 		var is_hero: bool = projectile["team"] == "hero"
+		var reflected := bool(projectile.get("reflected", false))
 		var color := Color("#55ff9d") if is_hero else Color("#ff684d")
+		if reflected:
+			color = Color("#ffe08a")
 		var radius := 8.0 if projectile["kind"] == "arc_beam" else 5.0
-		draw_line(pos - Vector2(float(projectile["direction"]) * 24.0, 0), pos, Color(color.r, color.g, color.b, 0.48), radius * 1.2)
+		if reflected:
+			radius = 6.5
+		var trail := 34.0 if reflected else 24.0
+		draw_line(pos - Vector2(float(projectile["direction"]) * trail, 0), pos, Color(color.r, color.g, color.b, 0.48), radius * 1.2)
 		draw_circle(pos, radius, color)
 		draw_circle(pos, radius * 2.1, Color(color.r, color.g, color.b, 0.20))
+		if reflected:
+			draw_arc(pos, radius * 2.5, 0.0, TAU, 18, Color(1.0, 0.96, 0.8, 0.85), 2.0, true)
+			draw_line(pos - Vector2(float(projectile["direction"]) * (trail + 12.0), 0), pos, Color(1.0, 0.95, 0.78, 0.62), 2.0, true)
 	for effect in effects:
 		var pos: Vector2 = effect["position"]
 		var ratio := float(effect["ttl"]) / float(effect["life"])

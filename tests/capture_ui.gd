@@ -65,6 +65,8 @@ func _ready() -> void:
 			await _setup_flight("flight")
 		"flight_dive":
 			await _setup_flight("dive")
+		"shield_reflect", "shield_reflect_touch":
+			await _setup_shield_reflect()
 		"roster":
 			await _setup_roster()
 		"telegraphs":
@@ -197,6 +199,22 @@ func _setup_flight(mode: String) -> void:
 	_at(4, func(): p.request_action("fly"))
 	if mode == "dive":
 		_at(46, func(): p.request_action("heavy"))
+
+func _setup_shield_reflect() -> void:
+	var p = await _begin_play(340)
+	p.mode_index = 1
+	p.mode_changed.emit(p.current_mode())
+	p.shield_active = true
+	p.energy = 100.0
+	if game.hud.show_mobile_controls:
+		game.hud.pressed_actions["shield"] = true
+	_frozen("gunner", 640, 560)
+	_frozen("drone", 760, 420)
+	_frozen("reaver", 900, 330)
+	_frozen("bulwark", 900, 560)
+	# Two fire bolts arrive: a straight gunner shot and a diagonal drone shot.
+	_at(6, func(): game._on_enemy_projectile(Vector2(640, 505), -1.0, 20))
+	_at(8, func(): game._on_enemy_projectile(Vector2(760, 420), -1.0, 14))
 
 func _setup_roster() -> void:
 	await _begin_play(110)

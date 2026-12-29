@@ -222,7 +222,12 @@ func _draw_game_hud(screen: Vector2) -> void:
 	draw_string(font, Vector2(42, 73), "HEALTH", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#c4d3cc"))
 	_draw_bar(Vector2(110, 61), Vector2(250, 13), float(player.health) / 100.0, Color("#e05b48"))
 	draw_string(font, Vector2(42, 98), "ENERGY", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#c4d3cc"))
-	_draw_bar(Vector2(110, 86), Vector2(250, 13), float(player.energy) / 100.0, Color("#45d79b"))
+	var energy_color := Color("#45d79b")
+	if player.shield_active and player.energy > 0.0:
+		energy_color = player._glow_color().lightened(0.15)
+	_draw_bar(Vector2(110, 86), Vector2(250, 13), float(player.energy) / 100.0, energy_color)
+	if player.shield_active and not player.is_flying and not player.diving:
+		draw_string(font, Vector2(300, 49), "WARD", HORIZONTAL_ALIGNMENT_LEFT, 84, 12, player._glow_color() if player.energy > 0.0 else Color("#8b9691"))
 	draw_string(font, Vector2(42, 126), "ULTIMATE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#c4d3cc"))
 	_draw_bar(Vector2(110, 114), Vector2(250, 11), float(player.ultimate) / 100.0, Color("#72bfff"))
 
@@ -274,7 +279,7 @@ func _draw_game_hud(screen: Vector2) -> void:
 		_draw_mobile_controls(screen)
 	else:
 		draw_string(font, Vector2(26, screen.y - 38), "A/D MOVE   SPACE JUMP (AGAIN IN AIR: FLY, HOLD: RISE)   F FLY ON/OFF   SHIFT RUN   L DASH   ESC PAUSE", HORIZONTAL_ALIGNMENT_LEFT, screen.x - 52.0, 11, Color(0.87, 0.91, 0.89, 0.75))
-		draw_string(font, Vector2(26, screen.y - 20), "J LIGHT COMBO   K HEAVY / AIR DIVE   I SHIELD   U SPECIAL   O ULTIMATE   Q SWITCH MODE", HORIZONTAL_ALIGNMENT_LEFT, screen.x - 52.0, 11, Color(0.87, 0.91, 0.89, 0.75))
+		draw_string(font, Vector2(26, screen.y - 20), "J LIGHT COMBO   K HEAVY / AIR DIVE   I SHIELD (REFLECTS FIRE)   U SPECIAL   O ULTIMATE   Q SWITCH MODE", HORIZONTAL_ALIGNMENT_LEFT, screen.x - 52.0, 11, Color(0.87, 0.91, 0.89, 0.75))
 
 func action_button_label(key: String) -> String:
 	var labels := {"jump": "JUMP", "light": "HIT", "heavy": "HEAVY", "dash": "DASH", "shield": "GUARD", "special": "SPEC", "switch": "MODE", "ultimate": "ULT"}
@@ -352,11 +357,11 @@ func _draw_menu(screen: Vector2) -> void:
 		_draw_centered_fit(170.0, cx, "MOVE  A/D or arrows · JUMP  Space · DASH  L · GUARD  hold I · MODE  Q · PAUSE  Esc", 720.0, 12, Color("#d4dfd9"))
 		_draw_centered_fit(194.0, cx, "FLIGHT  press JUMP again in mid-air or F; hold Space / W to rise, S to sink. Land, F or empty energy ends flight.", 720.0, 12, Color("#8fe3b5"))
 		_draw_centered_fit(218.0, cx, "ATTACKS  J light combo (tap repeatedly) · K heavy / launcher / dive kick · U special · O ultimate · Q switch mode", 720.0, 13, Color("#d4dfd9"))
-		_draw_centered_fit(242.0, cx, "Touch  Joystick moves · tap JUMP twice to fly, hold JUMP to rise · HEAVY in air dives · HIT, HEAVY, SPEC, ULT, DASH, GUARD, MODE", 720.0, 11, Color("#9db8ae"))
+		_draw_centered_fit(242.0, cx, "Touch  Joystick moves · tap JUMP twice to fly, hold JUMP to rise · HEAVY in air dives · hold GUARD to reflect fire · HIT, SPEC, ULT, DASH, MODE", 720.0, 11, Color("#9db8ae"))
 		var modes := [
-			{"name": "MYSTIC", "color": Color("#8be7b6"), "line1": "SPIRIT MONK: Spirit Jab · Spirit Kick · Soul Palm, Dragon Kick, Arcane Nova, Arc Beam, Celestial Cataclysm.", "line2": "Guard: arcane ward absorbs 50%. Flight: spirit thrusters; ranged Spirit Pulse while airborne."},
-			{"name": "ARMOR", "color": Color("#f4c06c"), "line1": "IRON BRUISER: 5-hit chain — Iron Jab · Gauntlet Cross · Roundhouse Kick · Axe Kick · Meteor Fist.", "line2": "Rising Titan Kick after 2 hits · Seismic Hammerfist · Titan Breaker · Guard absorbs 80%."},
-			{"name": "ARCANE", "color": Color("#7fd6ff"), "line1": "RIFT SKIRMISHER: 4-hit chain — Rift Jab · Slip Kick · Phase Kick · Arcane Breaker · Dash + HIT: Phase Strike.", "line2": "Cyclone Kick after 2 hits · Rift Kick · Rift Tempest · Guard absorbs 50% · Flight: rift thrusters."}
+			{"name": "MYSTIC", "color": Color("#8be7b6"), "line1": "SPIRIT MONK: Spirit Jab · Spirit Kick · Soul Palm, Dragon Kick, Arcane Nova, Arc Beam, Celestial Cataclysm.", "line2": "Guard: absorbs 50%, reflects fire at 60%. Flight: spirit thrusters; ranged Spirit Pulse in air."},
+			{"name": "ARMOR", "color": Color("#f4c06c"), "line1": "IRON BRUISER: 5-hit chain — Iron Jab · Gauntlet Cross · Roundhouse Kick · Axe Kick · Meteor Fist.", "line2": "Rising Titan Kick after 2 hits · Seismic Hammerfist · Titan Breaker · Guard absorbs 80%, reflects fire."},
+			{"name": "ARCANE", "color": Color("#7fd6ff"), "line1": "RIFT SKIRMISHER: 4-hit chain — Rift Jab · Slip Kick · Phase Kick · Arcane Breaker · Dash + HIT: Phase Strike.", "line2": "Cyclone Kick after 2 hits · Rift Kick · Rift Tempest · Guard absorbs 50%, reflects fire · Rift thrusters."}
 		]
 		var y := 288.0
 		for m in modes:
@@ -366,7 +371,7 @@ func _draw_menu(screen: Vector2) -> void:
 			draw_string(font, Vector2(cx - 330.0, y + 34.0), str(m["line2"]), HORIZONTAL_ALIGNMENT_LEFT, 700.0, 12, Color("#a9bdb4"))
 			y += 84.0
 		_draw_centered_fit(524.0, cx, "ULTIMATES (100 charge)  MYSTIC: CELESTIAL CATACLYSM  ·  ARMOR: TITAN BREAKER  ·  ARCANE: RIFT TEMPEST", 720.0, 12, Color("#f1c875"))
-		_draw_centered_fit(544.0, cx, "Land hits or take damage to charge ULTIMATE. Flight and specials drain ENERGY; it regenerates on the ground.", 720.0, 11, Color("#a9bdb4"))
+		_draw_centered_fit(544.0, cx, "GUARD blocks melee and reflects fire bolts at 60% damage (5 energy per block). Flight and specials drain ENERGY; it regenerates on the ground.", 720.0, 11, Color("#a9bdb4"))
 		_draw_button(buttons["back"], "BACK", false, 18)
 	else:
 		_draw_centered(118.0, cx, "SETTINGS", 640.0, 32, Color("#e9f2eb"))
